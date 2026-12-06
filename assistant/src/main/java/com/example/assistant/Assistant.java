@@ -147,7 +147,7 @@ record Dog(@Id int id, String name, String description) {
 
 interface DogRepository extends ListCrudRepository<Dog, Integer> {
 
-    Optional<Dog> findByNameIgnoreCase(String name);
+    Dog findByNameIgnoreCase(String name);
 }
 
 record DogAdoptionSuggestion(int id) {

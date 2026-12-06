@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.io.File;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -60,14 +61,16 @@ record Screening(AdoptionApplication application, int dogId, List<String> proble
 record ManagerDecision(boolean approved, String comment) {
 }
 
+record ScheduledAdoption(int dogId, Instant when) {
+}
 
 @Configuration
 class AdoptionAgentConfiguration {
 
     @Bean
-    GraphAgent<String, AdoptionApplication> adoptionAgent(ChatClient.Builder builder,
-                                                          ToolCallbackProvider scheduler,
-                                                          DogRepository repository) {
+    GraphAgent<String, ScheduledAdoption> adoptionAgent(ChatClient.Builder builder,
+                                                        ToolCallbackProvider scheduler,
+                                                        DogRepository repository) {
 
         // 1. intake: free text in, a typed application out
         var intake = AgentNodes //
@@ -101,14 +104,76 @@ class AdoptionAgentConfiguration {
                 })
                 .build();
 
-                var graph = Graph.builder()
+        var rules = AgentNodes.builder("rules")
+                .inputType(AdoptionApplication.class)
+                .outputType(Screening.class)
+                .action(application -> {
+                    var problems = new ArrayList<String>();
+                    var dog = repository.findByNameIgnoreCase(application.dogName());
+                    if (dog != null) {
+                        if (dog.name().equalsIgnoreCase("prancer")) {
+                            if (application.hasCats())
+                                problems.add("you have cats! not gonna work. REJECTED!");
+                        }
+                        return new Screening(application, dog.id(), problems);
+                    }
+                    return new Screening(application, -1, problems);
+                })
+                .build();
+
+
+        var decisionType = new ParameterizedTypeReference<ManagerDecision>() {
+        };
+        var approval = AgentNodes.builder("approval")
+                .inputType(Screening.class)
+                .outputType(Screening.class)
+                .action((screening, context) -> {
+                    var decision = context.consumeResumeValue(decisionType);
+                    if (decision == null)
+                        throw new InteractionRequiredException(
+                                "should %s adopt %s?".formatted(screening.application().applicant(),
+                                        screening.application().dogName()),
+                                context.getRunId(), context.getPath() + "approval");
+                    if (decision.approved())
+                        return screening;
+                    return new Screening(screening.application(), screening.dogId(),
+                            List.of("the manager said no: " + decision.comment()));
+                })
+                .build();
+
+        var schedulingChatClient = builder.clone().defaultTools(scheduler).build();
+        var scheduling = AgentNodes.builder("schedule")
+                .inputType(Screening.class)
+                .outputType(ScheduledAdoption.class)
+                .action(screening -> {
+
+                    var entity = schedulingChatClient
+                            .prompt("""
+                                    schedule a pickup of the dog with id %s for %s, then write them
+                                    a two sentence welcome note that includes the pickup date.
+                                    """.formatted(screening.dogId(), screening.application().applicant()))
+                            .call()
+                            .entity(Instant.class);
+                    return new ScheduledAdoption(screening.dogId(), entity);
+                })
+                .build();
+
+
+        var graph = Graph.builder()
                 .inputType(String.class)
-                .outputType(AdoptionApplication.class)
+                .outputType(ScheduledAdoption.class)
                 .build(g -> g
-                                .edge(g.start, intake)
-                                .conditionalEdge(intake, clarify, adoptionApplication -> !adoptionApplication.complete())
-                                .conditionalEdge(intake, g.end, AdoptionApplication::complete)
-                                .edge(clarify, intake) //
+                        // cycle: start -> intake -> ((need more answers?) -> clarify) -> end
+                        .edge(g.start, intake)
+                        .conditionalEdge(intake, clarify, adoptionApplication -> !adoptionApplication.complete())
+                        .edge(clarify, intake) //
+                        // we have all the information, now we act on it.
+                        .conditionalEdge(intake, rules, adoptionApplication -> adoptionApplication.complete())
+                        .edge(rules, approval)
+                        .conditionalEdge(approval, scheduling, screening -> screening.approved())
+                        .edge(scheduling, g.end)
+
+
 
 //                        .conditionalEdge(intake, rules, AdoptionApplication::complete)
 //                        .edge(intake, clarify)
@@ -124,23 +189,7 @@ class AdoptionAgentConfiguration {
 
             /*
             // 2. the rules: plain old java. no model gets a vote here
-            var rules = AgentNodes.builder("rules")
-                    .inputType(AdoptionApplication.class)
-                    .outputType(Screening.class)
-                    .action(application -> {
-                        var problems = new ArrayList<String>();
-                        var dog = repository.findByNameIgnoreCase(application.dogName());
-                        if (dog.isEmpty())
-                            problems.add("we have no dog named " + application.dogName());
-                        if (application.dogName().equalsIgnoreCase("prancer")) {
-                            if (application.hasCats())
-                                problems.add("prancer can't live with cats");
-                            if (application.wearsHats())
-                                problems.add("prancer can't live with hats");
-                        }
-                        return new Screening(application, dog.map(Dog::id).orElse(-1), problems);
-                    })
-                    .build();
+
 
             // 3. a human signs off: the run pauses here, and survives a restart
             var decisionType = new ParameterizedTypeReference<ManagerDecision>() {
@@ -163,18 +212,6 @@ class AdoptionAgentConfiguration {
                     .build();
 
             // 4. schedule the pickup with the MCP scheduler from act 1
-            var scheduling = builder.clone().defaultTools(scheduler).build();
-            var schedule = AgentNodes.builder("schedule")
-                    .inputType(Screening.class)
-                    .outputType(String.class)
-                    .action(screening -> scheduling
-                            .prompt("""
-                                    schedule a pickup of the dog with id %s for %s, then write them
-                                    a two sentence welcome note that includes the pickup date.
-                                    """.formatted(screening.dogId(), screening.application().applicant()))
-                            .call()
-                            .content())
-                    .build();
 
             var rejected = AgentNodes.builder("rejected")
                     .inputType(Screening.class)
@@ -208,9 +245,9 @@ class AdoptionAgentConfiguration {
 @ResponseBody
 class AdoptionController {
 
-    private final Agent<String, AdoptionApplication> adoptionAgent;
+    private final Agent<String, ScheduledAdoption> adoptionAgent;
 
-    AdoptionController(Agent<String, AdoptionApplication> adoptionAgent) {
+    AdoptionController(GraphAgent<String, ScheduledAdoption> adoptionAgent) {
         this.adoptionAgent = adoptionAgent;
     }
 
