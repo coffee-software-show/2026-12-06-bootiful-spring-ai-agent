@@ -21,10 +21,20 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import java.io.File;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 
 @Configuration
 class AdoptionAgentConfiguration {
+
+
+    // intake
+    // clarify
+    // automaticApprovals
+    // humanApprovals
+    // scheduling
+
+    private final ParameterizedTypeReference<String> parameterizedTypeReference =
+            new ParameterizedTypeReference<String>() {
+            };
 
     @Bean
     GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
@@ -38,33 +48,30 @@ class AdoptionAgentConfiguration {
                 .builder("clarify")//
                 .inputType(AdoptionApplication.class)//
                 .outputType(String.class)//
-                .action((i1, executionContext1) -> {
-                    var answer = executionContext1.consumeResumeValue(
-                            new ParameterizedTypeReference<String>() {
-                            });
+                .action((adoptionApplication, ctx) -> {
+                    var answer = ctx.consumeResumeValue(this.parameterizedTypeReference);
                     if (!StringUtils.hasText(answer))
                         throw new InteractionRequiredException(
-                                (Function<AdoptionApplication, String>) _ -> flow.clarifyingQuestion(i1),
-                                executionContext1.getRunId(), executionContext1.getPath() + "clarify");
-                    return flow.clarify(i1, answer);
+                                flow.clarifyingQuestion(adoptionApplication), ctx.getRunId(), ctx.getPath() + "clarify");
+                    return flow.clarify(adoptionApplication, answer);
                 })
                 .build();
-        var rules = AgentNodes.builder("rules")
-                .inputType(AdoptionApplication.class)
-                .outputType(Screening.class)
-                .action(flow::screen)
+        var automaticApproval = AgentNodes //
+                .builder("validation")//
+                .inputType(AdoptionApplication.class)//
+                .outputType(Screening.class)//
+                .action(flow::screen)//
                 .build();
-        var approval = AgentNodes
+        var humanApproval = AgentNodes//
                 .builder("approval")//
                 .inputType(Screening.class)//
                 .outputType(Screening.class)//
-                .action((i, executionContext) -> {
-                    var answerFromPerson = executionContext.consumeResumeValue(new ParameterizedTypeReference<String>() {
-                    });
+                .action((screening, executionContext) -> {
+                    var answerFromPerson = executionContext.consumeResumeValue(this.parameterizedTypeReference); //
                     if (!StringUtils.hasText(answerFromPerson))
-                        throw new InteractionRequiredException(((Function<Screening, String>) flow::approvalQuestion).apply(i),
+                        throw new InteractionRequiredException(flow.approvalQuestion(screening),
                                 executionContext.getRunId(), executionContext.getPath() + "approval");
-                    return flow.approve(i, answerFromPerson);
+                    return flow.approve(screening, answerFromPerson);
                 })
                 .build();
         var scheduling = AgentNodes//
@@ -83,9 +90,9 @@ class AdoptionAgentConfiguration {
                         .conditionalEdge(intake, clarify, application -> !application.complete())//
                         .edge(clarify, intake)//
                         // we have all the information, now we act on it
-                        .conditionalEdge(intake, rules, AdoptionApplication::complete)//
-                        .edge(rules, approval)//
-                        .conditionalEdge(approval, scheduling, Screening::approved)//
+                        .conditionalEdge(intake, automaticApproval, AdoptionApplication::complete)//
+                        .edge(automaticApproval, humanApproval)//
+                        .conditionalEdge(humanApproval, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
         return GraphAgent //
                 .builder(graph)//

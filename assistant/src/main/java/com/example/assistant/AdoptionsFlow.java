@@ -3,12 +3,10 @@ package com.example.assistant;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.util.Assert;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 // the business logic. models may help on the inside, but what goes in and comes out is plain java
 @Service
@@ -68,7 +66,7 @@ class AdoptionsFlow {
         var dog = this.repository.findByNameIgnoreCase(application.dogName());
         if (dog == null)
             return new Screening(application, -1, problems);
-        if (dog.name().equalsIgnoreCase("prancer") && application.hasCats())
+        if (dog.name().equalsIgnoreCase("prancer") &&  (application.hasCats()!=null && application.hasCats()))
             problems.add("you have cats! not gonna work. REJECTED!");
         return new Screening(application, dog.id(), problems);
     }
@@ -84,7 +82,7 @@ class AdoptionsFlow {
                 .prompt(reply)
                 .call()
                 .entity(ManagerDecision.class);
-        Assert.notNull(decision, "decision is null");
+        if (decision == null) IO.println("decision is null!");
         if (decision.approved())
             return screening;
         return new Screening(screening.application(), screening.dogId(),
