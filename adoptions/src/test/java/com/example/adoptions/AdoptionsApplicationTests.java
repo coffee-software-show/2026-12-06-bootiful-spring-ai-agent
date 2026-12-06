@@ -1,10 +1,10 @@
-package com.example.agents;
+package com.example.adoptions;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class AgentsApplicationTests {
+class AdoptionsApplicationTests {
 
 	@Test
 	void contextLoads() {
