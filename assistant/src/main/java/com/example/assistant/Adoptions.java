@@ -1,10 +1,6 @@
 package com.example.assistant;
 
 import org.springframework.ai.agent.Agent;
-import org.springframework.ai.agent.ExecutionContext;
-import org.springframework.ai.graph.Node;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.util.StringUtils;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
@@ -14,7 +10,9 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.graph.Graph;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Controller;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,7 +21,6 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import java.io.File;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 
 @Configuration
@@ -32,15 +29,29 @@ class AdoptionAgentConfiguration {
     @Bean
     GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
 
-        var intake = AgentNodes //
-                .builder("intake") //
+        var intake = AgentNodes
+                .builder("intake")
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
-                .action(flow::intake)
+                .action((questionFromUser, _) -> flow.intake(questionFromUser))
                 .build();
 
-        var clarify = askHuman("clarify", AdoptionApplication.class, String.class,
-                flow::clarifyingQuestion, flow::clarify);
+
+        var clarify = AgentNodes
+                .builder("clarify")//
+                .inputType(AdoptionApplication.class)//
+                .outputType(String.class)//
+                .action((i1, executionContext1) -> {
+                    var answer = executionContext1.consumeResumeValue(
+                            new ParameterizedTypeReference<String>() {
+                            });
+                    if (!StringUtils.hasText(answer))
+                        throw new InteractionRequiredException(
+                                (Function<AdoptionApplication, String>) _ -> flow.clarifyingQuestion(i1),
+                                executionContext1.getRunId(), executionContext1.getPath() + "clarify");
+                    return flow.clarify(i1, answer);
+                })
+                .build();
 
         var rules = AgentNodes.builder("rules")
                 .inputType(AdoptionApplication.class)
@@ -48,53 +59,50 @@ class AdoptionAgentConfiguration {
                 .action(flow::screen)
                 .build();
 
-        var approval = askHuman("approval", Screening.class, Screening.class,
-                flow::approvalQuestion, flow::approve);
-
-        var scheduling = AgentNodes.builder("schedule")
-                .inputType(Screening.class)
-                .outputType(ScheduledAdoption.class)
-                .action(flow::schedule)
+        var approval = AgentNodes
+                .builder("approval")//
+                .inputType(Screening.class)//
+                .outputType(Screening.class)//
+                .action((i, executionContext) -> {
+                    var answerFromPerson = executionContext.consumeResumeValue(new ParameterizedTypeReference<String>() {
+                    });
+                    if (!StringUtils.hasText(answerFromPerson))
+                        throw new InteractionRequiredException(((Function<Screening, String>) flow::approvalQuestion).apply(i),
+                                executionContext.getRunId(), executionContext.getPath() + "approval");
+                    return flow.approve(i, answerFromPerson);
+                })
                 .build();
 
-        var graph = Graph.builder()
-                .inputType(String.class)
-                .outputType(ScheduledAdoption.class)
+        var scheduling = AgentNodes//
+                .builder("schedule")//
+                .inputType(Screening.class)//
+                .outputType(ScheduledAdoption.class)//
+                .action(flow::schedule)//
+                .build();
+
+        var graph = Graph//
+                .builder()//
+                .inputType(String.class)//
+                .outputType(ScheduledAdoption.class)//
                 .build(g -> g
                         // cycle: intake -> (need more answers?) -> clarify -> intake
-                        .edge(g.start, intake)
-                        .conditionalEdge(intake, clarify, application -> !application.complete())
-                        .edge(clarify, intake)
+                        .edge(g.start, intake)//
+                        .conditionalEdge(intake, clarify, application -> !application.complete())//
+                        .edge(clarify, intake)//
                         // we have all the information, now we act on it
-                        .conditionalEdge(intake, rules, AdoptionApplication::complete)
-                        .edge(rules, approval)
-                        .conditionalEdge(approval, scheduling, Screening::approved)
+                        .conditionalEdge(intake, rules, AdoptionApplication::complete)//
+                        .edge(rules, approval)//
+                        .conditionalEdge(approval, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
 
-        return GraphAgent.builder(graph)
-                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
+//        var graph = (Graph<String, ScheduledAdoption>) null;
+        return GraphAgent //
+                .builder(graph)//
+                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
                 .build();
     }
 
-    // a node that pauses the run to ask a person something, and carries on once they answer
-     static <I, O> Node<I, O> askHuman(String name, Class<I> in, Class<O> out,
-                                              Function<I, String> question,
-                                              BiFunction<I, String, O> answered) {
-        var answerType = new ParameterizedTypeReference<String>() {
-        };
-        return AgentNodes//
-                .builder(name) //
-                .inputType(in)//
-                .outputType(out)//
-                .action((I input, ExecutionContext context) -> {//
-                    var answer = context.consumeResumeValue(answerType);
-                    if (!StringUtils.hasText(answer))
-                        throw new InteractionRequiredException(question.apply(input),
-                                context.getRunId(), context.getPath() + name);
-                    return answered.apply(input, answer);
-                })//
-                .build();
-    }
+
 }
 
 @Controller
@@ -119,7 +127,6 @@ class AdoptionController {
         catch (InteractionRequiredException e) {
             return Map.of("question", e.getPayload(), "id", id);
         }
-
     }
 
     @GetMapping("/adoptions/{id}/answer")
