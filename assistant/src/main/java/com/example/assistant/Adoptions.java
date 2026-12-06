@@ -9,7 +9,6 @@ import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.ResponseEntity;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.context.annotation.Bean;
@@ -18,6 +17,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Controller;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 // act 2: agents!
 
@@ -90,7 +89,7 @@ class AdoptionAgentConfiguration {
                 .outputType(String.class)
                 .action((application, context) -> {
                     var answer = context.consumeResumeValue(answerType);
-                    IO.println("in the clarify stage:" +answer);
+                    IO.println("in the clarify stage:" + answer);
                     if (!StringUtils.hasText(answer))
                         throw new InteractionRequiredException(
                                 "thanks! we just need a bit more: " + String.join(", ", application.missing()),
@@ -102,13 +101,15 @@ class AdoptionAgentConfiguration {
                 })
                 .build();
 
-        var graph = Graph.builder()
+                var graph = Graph.builder()
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
                 .build(g -> g
-                                .edge(g.start, intake) //
+                                .edge(g.start, intake)
                                 .conditionalEdge(intake, clarify, adoptionApplication -> !adoptionApplication.complete())
                                 .conditionalEdge(intake, g.end, AdoptionApplication::complete)
+                                .edge(clarify, intake) //
+
 //                        .conditionalEdge(intake, rules, AdoptionApplication::complete)
 //                        .edge(intake, clarify)
 //                        .edge(clarify, intake) // the loop
@@ -198,7 +199,7 @@ class AdoptionAgentConfiguration {
 //                        .edge(rejected, g.end));
 //
         return GraphAgent.builder(graph)
-          //      .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
+                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
                 .build();
     }
 }
@@ -213,21 +214,33 @@ class AdoptionController {
         this.adoptionAgent = adoptionAgent;
     }
 
-    @GetMapping("/adopt")
-    Map<String,Object> adopt(@RequestParam String application) {
+    @GetMapping("/adoptions")
+    Map<String, Object> adopt(@RequestParam String application) {
         var id = UUID.randomUUID().toString();
         try {
             var output = this.adoptionAgent
                     .result(application, new RunIdentification(id, id))
                     .output();
-            return Map.of ("application",output,"id",id );
-        }
-        catch (InteractionRequiredException e){
-            return Map.of ("question", "please tell us if u have any dogs, hats, ur name, etc.",
-                    "id",id );
+            return Map.of("application", output, "id", id);
+        } catch (InteractionRequiredException e) {
+            return Map.of("question", e.getPayload(), "id", id);
         }
 
     }
+
+    @GetMapping("/adoptions/{id}/answer")
+    Map<String, Object> answer(@PathVariable String id, @RequestParam String answer) {
+        try {
+            var output = this.adoptionAgent
+                    .resumeResult(new RunIdentification(id, id), answer)
+                    .output();
+            return Map.of("application", output, "id", id);
+        } //
+        catch (InteractionRequiredException e) {
+            return Map.of("question", e.getPayload(), "id", id);
+        }
+    }
+
 
 /*
     @GetMapping("/adoptions/{id}/answer")

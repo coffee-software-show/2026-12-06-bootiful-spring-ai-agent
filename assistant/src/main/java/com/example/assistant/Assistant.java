@@ -1,6 +1,8 @@
 package com.example.assistant;
 
 import org.springaicommunity.agent.tools.SkillsTool;
+import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Configuration
@@ -122,6 +125,7 @@ class AssistantController {
     AssistantController(ChatClient ai) {
         this.ai = ai;
     }
+
 
     @GetMapping("/{user}/ask")
     String ask(
