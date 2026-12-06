@@ -32,7 +32,8 @@ class AdoptionAgentConfiguration {
     @Bean
     GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
 
-        var intake = AgentNodes.builder("intake")
+        var intake = AgentNodes //
+                .builder("intake") //
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
                 .action(flow::intake)
