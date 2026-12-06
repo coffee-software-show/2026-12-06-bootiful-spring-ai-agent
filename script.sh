@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-# 1. the applicant leaves out whether they have cats or wear hats
+# 1. the applicant leaves out whether they have cats
 echo "==> applying"
 response=$(http --check-status --ignore-stdin GET "$BASE/adoptions" \
   application=="hi, my name is josh and i'd like to adopt prancer")
@@ -26,7 +26,7 @@ question=$(echo "$response" | jq -r '.question // empty')
 # 2. the applicant fills in the gaps
 echo "==> answering the clarifying question"
 response=$(http --check-status --ignore-stdin GET "$BASE/adoptions/$id/answer" \
-  answer=="no cats, and i don't wear hats")
+  answer=="no cats")
 echo "$response" | jq .
 question=$(echo "$response" | jq -r '.question // empty')
 [[ "$question" == should* ]] || fail "expected the manager approval question, got: $question"

@@ -99,7 +99,7 @@ class AdoptionsFlow {
     }
 }
 
-record AdoptionApplication(String applicant, String dogName, Boolean hasCats, Boolean wearsHats) {
+record AdoptionApplication(String applicant, String dogName, Boolean hasCats) {
 
     List<String> missing() {
         var missing = new ArrayList<String>();
@@ -109,8 +109,6 @@ record AdoptionApplication(String applicant, String dogName, Boolean hasCats, Bo
             missing.add("which dog you'd like to adopt");
         if (this.hasCats == null)
             missing.add("whether you have cats");
-        if (this.wearsHats == null)
-            missing.add("whether you wear hats");
         return missing;
     }
 
