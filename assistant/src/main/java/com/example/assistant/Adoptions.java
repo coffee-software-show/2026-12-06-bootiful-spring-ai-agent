@@ -122,18 +122,28 @@ class AdoptionAgentConfiguration {
                 .build();
 
 
-        var decisionType = new ParameterizedTypeReference<ManagerDecision>() {
-        };
-        var approval = AgentNodes.builder("approval")
-                .inputType(Screening.class)
-                .outputType(Screening.class)
+        // the manager answers in plain english; the model turns that into a typed decision
+        var decisionChatClient = builder.clone()
+                .defaultSystem("""
+                        a shelter manager is replying to whether an applicant may adopt a dog.
+                        decide if the reply approves the adoption, and capture any comment they made.
+                        """)
+                .build();
+        var approval = AgentNodes //
+                .builder("approval") //
+                .inputType(Screening.class) //
+                .outputType(Screening.class) //
                 .action((screening, context) -> {
-                    var decision = context.consumeResumeValue(decisionType);
-                    if (decision == null)
+                    var reply = context.consumeResumeValue(answerType);
+                    if (!StringUtils.hasText(reply))
                         throw new InteractionRequiredException(
                                 "should %s adopt %s?".formatted(screening.application().applicant(),
                                         screening.application().dogName()),
                                 context.getRunId(), context.getPath() + "approval");
+                    var decision = decisionChatClient
+                            .prompt(reply)
+                            .call()
+                            .entity(ManagerDecision.class);
                     if (decision.approved())
                         return screening;
                     return new Screening(screening.application(), screening.dogId(),
@@ -163,16 +173,15 @@ class AdoptionAgentConfiguration {
                 .inputType(String.class)
                 .outputType(ScheduledAdoption.class)
                 .build(g -> g
-                        // cycle: start -> intake -> ((need more answers?) -> clarify) -> end
-                        .edge(g.start, intake)
-                        .conditionalEdge(intake, clarify, adoptionApplication -> !adoptionApplication.complete())
-                        .edge(clarify, intake) //
-                        // we have all the information, now we act on it.
-                        .conditionalEdge(intake, rules, adoptionApplication -> adoptionApplication.complete())
-                        .edge(rules, approval)
-                        .conditionalEdge(approval, scheduling, screening -> screening.approved())
-                        .edge(scheduling, g.end)
-
+                                // cycle: start -> intake -> ((need more answers?) -> clarify) -> end
+                                .edge(g.start, intake)
+                                .conditionalEdge(intake, clarify, adoptionApplication -> !adoptionApplication.complete())
+                                .edge(clarify, intake) //
+                                // we have all the information, now we act on it.
+                                .conditionalEdge(intake, rules, adoptionApplication -> adoptionApplication.complete())
+                                .edge(rules, approval)
+                                .conditionalEdge(approval, scheduling, screening -> screening.approved())
+                                .edge(scheduling, g.end)
 
 
 //                        .conditionalEdge(intake, rules, AdoptionApplication::complete)
@@ -277,7 +286,17 @@ class AdoptionController {
             return Map.of("question", e.getPayload(), "id", id);
         }
     }
-
+//
+//    @GetMapping("/adoptions/{id}/decision")
+//    Map<String, Object> decide(@PathVariable String id,
+//                                            @RequestParam boolean approved,
+//                                            @RequestParam String comment) {
+//        var decision = new ManagerDecision(approved, comment);
+//        var output = this.adoptionAgent
+//                .resumeResult(new RunIdentification(id, id), decision)
+//                .output();
+//        return Map.of("id", id, "output", output);
+//    }
 
 /*
     @GetMapping("/adoptions/{id}/answer")
