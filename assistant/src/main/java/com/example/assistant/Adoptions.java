@@ -28,15 +28,12 @@ class AdoptionAgentConfiguration {
 
     @Bean
     GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
-
         var intake = AgentNodes
                 .builder("intake")
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
                 .action((questionFromUser, _) -> flow.intake(questionFromUser))
                 .build();
-
-
         var clarify = AgentNodes
                 .builder("clarify")//
                 .inputType(AdoptionApplication.class)//
@@ -52,13 +49,11 @@ class AdoptionAgentConfiguration {
                     return flow.clarify(i1, answer);
                 })
                 .build();
-
         var rules = AgentNodes.builder("rules")
                 .inputType(AdoptionApplication.class)
                 .outputType(Screening.class)
                 .action(flow::screen)
                 .build();
-
         var approval = AgentNodes
                 .builder("approval")//
                 .inputType(Screening.class)//
@@ -72,14 +67,12 @@ class AdoptionAgentConfiguration {
                     return flow.approve(i, answerFromPerson);
                 })
                 .build();
-
         var scheduling = AgentNodes//
                 .builder("schedule")//
                 .inputType(Screening.class)//
                 .outputType(ScheduledAdoption.class)//
                 .action(flow::schedule)//
                 .build();
-
         var graph = Graph//
                 .builder()//
                 .inputType(String.class)//
@@ -94,8 +87,6 @@ class AdoptionAgentConfiguration {
                         .edge(rules, approval)//
                         .conditionalEdge(approval, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
-
-//        var graph = (Graph<String, ScheduledAdoption>) null;
         return GraphAgent //
                 .builder(graph)//
                 .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
