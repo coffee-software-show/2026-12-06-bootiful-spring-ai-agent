@@ -7,12 +7,11 @@ import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
+import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.graph.Graph;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Controller;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -32,9 +31,12 @@ class AdoptionAgentConfiguration {
     // humanApprovals
     // scheduling
 
-    private final ParameterizedTypeReference<String> parameterizedTypeReference =
-            new ParameterizedTypeReference<String>() {
-            };
+    // state the run needs after a pause. it's saved with the checkpoints, so it survives a restart
+    private static final SerializableStorage.Key<AdoptionApplication> APPLICATION =
+            SerializableStorage.Key.of("application", AdoptionApplication.class);
+
+    private static final SerializableStorage.Key<Screening> SCREENING =
+            SerializableStorage.Key.of("screening", Screening.class);
 
     @Bean
     GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
@@ -42,37 +44,42 @@ class AdoptionAgentConfiguration {
                 .builder("intake")
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
-                .action((questionFromUser, _) -> flow.intake(questionFromUser))
-                .build();
-        var clarify = AgentNodes
-                .builder("clarify")//
-                .inputType(AdoptionApplication.class)//
-                .outputType(String.class)//
-                .action((adoptionApplication, ctx) -> {
-                    var answer = ctx.consumeResumeValue(this.parameterizedTypeReference);
-                    if (!StringUtils.hasText(answer))
-                        throw new InteractionRequiredException(
-                                flow.clarifyingQuestion(adoptionApplication), ctx.getRunId(), ctx.getPath() + "clarify");
-                    return flow.clarify(adoptionApplication, answer);
+                .action((questionFromUser, ctx) -> {
+                    var application = flow.intake(questionFromUser);
+                    ctx.getRoot().getStorage().set(APPLICATION, application);
+                    return application;
                 })
+                .build();
+        // pause, and ask the applicant for whatever's missing
+        var clarify = AgentNodes.interrupt("clarify",
+                AdoptionApplication.class, String.class, flow::clarifyingQuestion);
+        // ...then combine what we knew with their answer
+        var clarified = AgentNodes
+                .builder("clarified")//
+                .inputType(String.class)//
+                .outputType(String.class)//
+                .action((answer, ctx) -> flow.clarify(ctx.getRoot().getStorage().get(APPLICATION), answer))//
                 .build();
         var automaticApproval = AgentNodes //
                 .builder("validation")//
                 .inputType(AdoptionApplication.class)//
                 .outputType(Screening.class)//
-                .action(flow::screen)//
+                .action((application, ctx) -> {
+                    var screening = flow.screen(application);
+                    ctx.getRoot().getStorage().set(SCREENING, screening);
+                    return screening;
+                })//
                 .build();
-        var humanApproval = AgentNodes//
-                .builder("approval")//
-                .inputType(Screening.class)//
+        // pause, and ask the manager
+        var humanApproval = AgentNodes.interrupt("approval",
+                Screening.class, String.class, flow::approvalQuestion);
+        // ...then decide, from the screening and what the manager said
+        var decision = AgentNodes//
+                .builder("decision")//
+                .inputType(String.class)//
                 .outputType(Screening.class)//
-                .action((screening, executionContext) -> {
-                    var answerFromPerson = executionContext.consumeResumeValue(this.parameterizedTypeReference); //
-                    if (!StringUtils.hasText(answerFromPerson))
-                        throw new InteractionRequiredException(flow.approvalQuestion(screening),
-                                executionContext.getRunId(), executionContext.getPath() + "approval");
-                    return flow.approve(screening, answerFromPerson);
-                })
+                .action((reply, ctx) ->
+                        flow.approve(ctx.getRoot().getStorage().get(SCREENING), reply))//
                 .build();
         var scheduling = AgentNodes//
                 .builder("schedule")//
@@ -88,11 +95,13 @@ class AdoptionAgentConfiguration {
                         // cycle: intake -> (need more answers?) -> clarify -> intake
                         .edge(g.start, intake)//
                         .conditionalEdge(intake, clarify, application -> !application.complete())//
-                        .edge(clarify, intake)//
+                        .edge(clarify, clarified)//
+                        .edge(clarified, intake)//
                         // we have all the information, now we act on it
                         .conditionalEdge(intake, automaticApproval, AdoptionApplication::complete)//
                         .edge(automaticApproval, humanApproval)//
-                        .conditionalEdge(humanApproval, scheduling, Screening::approved)//
+                        .edge(humanApproval, decision)//
+                        .conditionalEdge(decision, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
         return GraphAgent //
                 .builder(graph)//
