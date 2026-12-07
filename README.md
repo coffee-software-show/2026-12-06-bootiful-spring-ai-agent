@@ -120,4 +120,9 @@ The script.sh will now show detailed logs when executed.
 	}
 
 ```
+* make sure u have `a2a` installed: 
+```shell
+brew tap a2aproject/a2a-cli https://github.com/a2aproject/a2a-cli
+brew install a2a
+```
 * `a2a card get http://localhost:8080/.well-known/agent-card.json`

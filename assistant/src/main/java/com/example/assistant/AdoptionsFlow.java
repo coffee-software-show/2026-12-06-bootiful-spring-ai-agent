@@ -16,8 +16,6 @@ class AdoptionsFlow {
 
     private final ChatClient intakeChatClient;
 
-    private final ChatClient decisionChatClient;
-
     private final ChatClient schedulingChatClient;
 
     AdoptionsFlow(DogRepository repository, ChatClient.Builder builder, ToolCallbackProvider scheduler) {
@@ -28,12 +26,7 @@ class AdoptionsFlow {
                         if the applicant did not clearly state something, leave that field null. never guess.
                         """)
                 .build();
-        this.decisionChatClient = builder.clone()
-                .defaultSystem("""
-                        a shelter manager is replying to whether an applicant may adopt a dog.
-                        decide if the reply approves the adoption, and capture any comment they made.
-                        """)
-                .build();
+
         this.schedulingChatClient = builder.clone()
                 .defaultTools(scheduler)
                 .build();
@@ -66,27 +59,17 @@ class AdoptionsFlow {
         var dog = this.repository.findByNameIgnoreCase(application.dogName());
         if (dog == null)
             return new Screening(application, -1, problems);
-        if (dog.name().equalsIgnoreCase("prancer") &&  (application.hasCats()!=null && application.hasCats()))
+        if (dog.name().equalsIgnoreCase("prancer") && (application.hasCats() != null && application.hasCats()))
             problems.add("you have cats! not gonna work. REJECTED!");
         return new Screening(application, dog.id(), problems);
     }
 
-    // a human signs off, in plain english
-    String approvalQuestion(Screening screening) {
-        return "should %s adopt %s?".formatted(screening.application().applicant(),
-                screening.application().dogName());
-    }
 
-    Screening approve(Screening screening, String reply) {
-        var decision = this.decisionChatClient
-                .prompt(reply)
-                .call()
-                .entity(ManagerDecision.class);
-        if (decision == null) IO.println("decision is null!");
-        if (decision.approved())
+    Screening approve(Screening screening) {
+        if (screening.approved())
             return screening;
-        return new Screening(screening.application(), screening.dogId(),
-                List.of("the manager said no: " + decision.comment()));
+        return new Screening(
+                screening.application(), screening.dogId(), List.of("the manager said no"));
     }
 
     // book the pickup with the MCP scheduler from act 1
@@ -122,9 +105,6 @@ record Screening(AdoptionApplication application, int dogId, List<String> proble
     boolean approved() {
         return this.problems.isEmpty();
     }
-}
-
-record ManagerDecision(boolean approved, String comment) {
 }
 
 record ScheduledAdoption(int dogId, Instant when) {

@@ -38,11 +38,7 @@ class AdoptionAgentConfiguration {
     private static final SerializableStorage.Key<Screening> SCREENING =
             SerializableStorage.Key.of("screening", Screening.class);
 
-    /**
-     * The adoption graph. Run features (checkpointing) are enabled on the agent
-     * that tops the run: adoptionAgent for the HTTP flow, the ConvertingAgent
-     * built in A2aServerConfiguration for the A2A flow.
-     */
+
     @Bean
     Graph<String, ScheduledAdoption> adoptionGraph(AdoptionsFlow flow) {
         var intake = AgentNodes
@@ -69,22 +65,14 @@ class AdoptionAgentConfiguration {
                 .builder("validation")//
                 .inputType(AdoptionApplication.class)//
                 .outputType(Screening.class)//
-                .action((application, ctx) -> {
-                    var screening = flow.screen(application);
-                    ctx.getRoot().getStorage().set(SCREENING, screening);
-                    return screening;
-                })//
+                .action((application, _) -> flow.screen(application))//
                 .build();
-        // pause, and ask the manager
-        var humanApproval = AgentNodes.interrupt("approval",
-                Screening.class, String.class, flow::approvalQuestion);
         // ...then decide, from the screening and what the manager said
         var decision = AgentNodes//
                 .builder("decision")//
-                .inputType(String.class)//
+                .inputType(Screening.class)//
                 .outputType(Screening.class)//
-                .action((reply, ctx) ->
-                        flow.approve(ctx.getRoot().getStorage().get(SCREENING), reply))//
+                .action((screening, _) -> flow.approve(screening))//
                 .build();
         var scheduling = AgentNodes//
                 .builder("schedule")//
@@ -92,7 +80,7 @@ class AdoptionAgentConfiguration {
                 .outputType(ScheduledAdoption.class)//
                 .action(flow::schedule)//
                 .build();
-        var graph = Graph//
+        return Graph//
                 .builder()//
                 .inputType(String.class)//
                 .outputType(ScheduledAdoption.class)//
@@ -104,11 +92,9 @@ class AdoptionAgentConfiguration {
                         .edge(clarified, intake)//
                         // we have all the information, now we act on it
                         .conditionalEdge(intake, automaticApproval, AdoptionApplication::complete)//
-                        .edge(automaticApproval, humanApproval)//
-                        .edge(humanApproval, decision)//
+                        .edge(automaticApproval, decision)//
                         .conditionalEdge(decision, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
-        return graph;
     }
 
     /**
