@@ -1,62 +1,106 @@
 package com.example.assistant;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springaicommunity.agent.tools.SkillsTool;
 import org.springframework.ai.agent.ExecutionContext;
+import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
-import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
+import org.springframework.ai.chat.prompt.PromptTemplate;
+import org.springframework.ai.document.Document;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 
 @Configuration
 class AdoptionAgentConfiguration {
 
+    private final Logger log = LoggerFactory.getLogger(getClass());
 
-    // intake
-    // clarify
-    // automaticApprovals
-    // humanApprovals
-    // scheduling
+
+    // identify (rag + skills, loops via refine until we land on a dog)
+    //   -> intake (loops via clarify until we have name + cats)
+    //   -> automatic approval -> decision -> scheduling
 
     // state the run needs after a pause. it's saved with the checkpoints, so it survives a restart
+    private static final SerializableStorage.Key<Dog> DOG =
+            SerializableStorage.Key.of("dog", Dog.class);
+
+    // the whole conversation so far: follow-ups like "the second one" or "no cats" only make sense in context
+    private static final SerializableStorage.Key<String> CONVERSATION =
+            SerializableStorage.Key.of("conversation", String.class);
+
     private static final SerializableStorage.Key<AdoptionApplication> APPLICATION =
             SerializableStorage.Key.of("application", AdoptionApplication.class);
 
     /**
-     * A dedicated ChatClient for the intake step with RAG support only.
-     * No session memory, no MCP tools — just vector-store context to help
-     * extract a structured adoption application from the applicant's words.
+     * Step one: find the dog. RAG over the dogs in the shelter (QuestionAnswerAdvisor)
+     * plus the Pooch Palace skills (breed info) so the applicant can describe the dog
+     * however they like and we still land on a concrete dog id.
      */
     @Bean
-    ChatClient intakeChatClient(ChatClient.Builder builder, QuestionAnswerAdvisor qa) {
+    ChatClient dogIdentificationChatClient(ToolCallback skillsTool, ChatClient.Builder builder, QuestionAnswerAdvisor qa) {
         return builder.clone()
+                .defaultTools(skillsTool)
                 .defaultAdvisors(qa)
                 .defaultSystem("""
-                        extract the adoption application from what the applicant says.
-                        use the context information to help identify the correct dog and details.
+                        you help people find a dog to adopt at the Pooch Palace shelter.
+                        the dogs available for adoption are in the context information. never invent dogs.
+                        for general questions about pets, breeds, or why to adopt a cat or a dog,
+                        always load the relevant skills first and answer from what they say.
+                        if exactly one dog in the context information matches what the person is looking for,
+                        set id to that dog's id exactly as it appears in the context information, and in reply introduce the dog.
+                        otherwise leave id null, and in reply describe the closest matching dogs (if any)
+                        and ask a question that helps narrow it down to one.
+                        """)
+                .build();
+    }
+
+    @Bean
+    ChatClientAgent<String, DogAdoptionSuggestion> dogIdentificationAgent(ChatClient dogIdentificationChatClient) {
+        return ChatClientAgent
+                .<String>builder(dogIdentificationChatClient)
+                .outputType(DogAdoptionSuggestion.class)
+                .build();
+    }
+
+    /**
+     * Step two: the rest of the application. The dog is already known, so this
+     * client only extracts facts about the applicant from their answers. No RAG, no tools.
+     */
+    @Bean
+    ChatClient intakeChatClient(ChatClient.Builder builder) {
+        return builder.clone()
+                .defaultSystem("""
+                        below is a conversation between a dog shelter and someone adopting a dog.
+                        extract the applicant's name and whether they have cats, from the applicant's lines only.
+                        read each answer in light of the shelter's question just before it.
                         if the applicant did not clearly state something, leave that field null. never guess.
                         """)
                 .build();
     }
 
-    /**
-     * The intake ChatClientAgent backed by the RAG-enabled ChatClient.
-     * Takes the applicant's raw text and produces a typed AdoptionApplication.
-     */
     @Bean
-    ChatClientAgent<String, AdoptionApplication> intakeAgent(ChatClient intakeChatClient) {
+    ChatClientAgent<String, ApplicantDetails> intakeAgent(ChatClient intakeChatClient) {
         return ChatClientAgent
                 .<String>builder(intakeChatClient)
-                .outputType(AdoptionApplication.class)
+                .outputType(ApplicantDetails.class)
                 .build();
     }
 
@@ -107,29 +151,66 @@ class AdoptionAgentConfiguration {
     @Bean
     Graph<String, ScheduledAdoption> adoptionGraph(
             AdoptionsFlow flow,
-            ChatClientAgent<String, AdoptionApplication> intakeAgent,
+            ChatClientAgent<String, DogAdoptionSuggestion> dogIdentificationAgent,
+            ChatClientAgent<String, ApplicantDetails> intakeAgent,
             ChatClientAgent<String, ScheduledAdoption> schedulingAgent) {
 
-        // Intake: ChatClientAgent with RAG, wrapped to persist into storage for the clarify loop
+        // Identify: rag + skills over the conversation so far. lands on a dog, or asks a narrowing question
+        var identify = AgentNodes
+                .builder("identify")
+                .inputType(String.class)
+                .outputType(DogAdoptionSuggestion.class)
+                .action((turn, ctx) -> {
+                    var storage = ctx.getRoot().getStorage();
+                    var search = storage.getOrDefault(CONVERSATION, "") + "applicant: " + turn + "\n";
+                    var suggestion = dogIdentificationAgent.nestedResult(search, ctx, "identify").output();
+                    var dog = flow.dog(suggestion);
+                    this.log.info("identify [{}] -> {} ({})", turn, dog, suggestion.reply());
+                    storage.set(CONVERSATION, search + "shelter: " + suggestion.reply() + "\n");
+                    if (dog == null)
+                        return new DogAdoptionSuggestion(null, suggestion.reply());
+                    storage.set(DOG, dog);
+                    return suggestion;
+                })
+                .build();
+        // no single dog yet: show what we found, ask, and search again with their answer
+        var refine = AgentNodes.interrupt("refine",
+                DogAdoptionSuggestion.class, String.class, DogAdoptionSuggestion::reply);
+        // Intake: we have the dog. start the application around it
         var intake = AgentNodes
                 .builder("intake")
-                .inputType(String.class)
+                .inputType(DogAdoptionSuggestion.class)
                 .outputType(AdoptionApplication.class)
-                .action((questionFromUser, ctx) -> {
-                    var application = intakeAgent.nestedResult(questionFromUser, ctx, "intake").output();
-                    ctx.getRoot().getStorage().set(APPLICATION, application);
+                .action((_, ctx) -> {
+                    var storage = ctx.getRoot().getStorage();
+                    // people sometimes volunteer their name or cats while searching. keep it
+                    var details = intakeAgent.nestedResult(storage.get(CONVERSATION), ctx, "intake").output();
+                    var application = flow.merge(new AdoptionApplication(null, storage.get(DOG), null), details);
+                    storage.set(APPLICATION, application);
                     return application;
                 })
                 .build();
         // pause, and ask the applicant for whatever's missing
         var clarify = AgentNodes.interrupt("clarify",
                 AdoptionApplication.class, String.class, flow::clarifyingQuestion);
-        // ...then combine what we knew with their answer
+        // clarify can't touch storage, so the question it asked is rebuilt from the application when the answer arrives
+        // ...then fold their answer into what we already know
         var clarified = AgentNodes
                 .builder("clarified")//
                 .inputType(String.class)//
-                .outputType(String.class)//
-                .action((answer, ctx) -> flow.clarify(ctx.getRoot().getStorage().get(APPLICATION), answer))//
+                .outputType(AdoptionApplication.class)//
+                .action((answer, ctx) -> {
+                    var storage = ctx.getRoot().getStorage();
+                    var application = storage.get(APPLICATION);
+                    var conversation = storage.get(CONVERSATION)
+                            + "shelter: " + flow.clarifyingQuestion(application) + "\n"
+                            + "applicant: " + answer + "\n";
+                    storage.set(CONVERSATION, conversation);
+                    var details = intakeAgent.nestedResult(conversation, ctx, "clarified").output();
+                    var merged = flow.merge(application, details);
+                    storage.set(APPLICATION, merged);
+                    return merged;
+                })//
                 .build();
         var automaticApproval = AgentNodes //
                 .builder("validation")//
@@ -151,8 +232,17 @@ class AdoptionAgentConfiguration {
                 .outputType(ScheduledAdoption.class)
                 .action((screening, ctx) -> {
                     var prompt = "schedule a pickup of the dog with id %s for %s. reply with the pickup time."
-                            .formatted(screening.dogId(), screening.application().applicant());
+                            .formatted(screening.application().dog().id(), screening.application().applicant());
                     return schedulingAgent.nestedResult(prompt, ctx, "schedule").output();
+                })
+                .build();
+        // rejected: there's nothing to schedule, so end the run with the reasons
+        var rejected = AgentNodes
+                .builder("rejected")
+                .inputType(Screening.class)
+                .outputType(ScheduledAdoption.class)
+                .action((screening, _) -> {
+                    throw new AdoptionRejectedException(screening);
                 })
                 .build();
         return Graph//
@@ -160,15 +250,22 @@ class AdoptionAgentConfiguration {
                 .inputType(String.class)//
                 .outputType(ScheduledAdoption.class)//
                 .build(g -> g
-                        // cycle: intake -> (need more answers?) -> clarify -> intake
-                        .edge(g.start, intake)//
+                        // cycle: identify -> (no single dog yet?) -> refine -> identify
+                        .edge(g.start, identify)//
+                        .conditionalEdge(identify, refine, suggestion -> !suggestion.found())//
+                        .edge(refine, identify)//
+                        .conditionalEdge(identify, intake, DogAdoptionSuggestion::found)//
+                        // cycle: intake -> clarify -> clarified -> (still missing something?) -> clarify
                         .conditionalEdge(intake, clarify, application -> !application.complete())//
                         .edge(clarify, clarified)//
-                        .edge(clarified, intake)//
+                        .conditionalEdge(clarified, clarify, application -> !application.complete())//
                         // we have all the information, now we act on it
                         .conditionalEdge(intake, automaticApproval, AdoptionApplication::complete)//
+                        .conditionalEdge(clarified, automaticApproval, AdoptionApplication::complete)//
                         .edge(automaticApproval, decision)//
                         .conditionalEdge(decision, scheduling, Screening::approved)//
+                        .conditionalEdge(decision, rejected, screening -> !screening.approved())//
+                        .edge(rejected, g.end)//
                         .edge(scheduling, g.end));
     }
 
@@ -185,6 +282,50 @@ class AdoptionAgentConfiguration {
                 .build();
     }
 
+    //    @Bean
+    ApplicationRunner pgVectorInitialzation(VectorStore vectorStore,
+                                            DogRepository repository) {
+        return _ -> repository
+                .findAll()
+                .forEach(dog -> {
+                    var dogument = new Document("id: %s, name: %s, description: %s".formatted(
+                            dog.id(), dog.name(), dog.description()
+                    ));
+                    vectorStore.add(List.of(dogument));
+                });
+    }
 
+    @Bean
+    ToolCallback skillsTool() {
+        return SkillsTool
+                .builder()
+                .addSkillsResource(new ClassPathResource("/META-INF/skills"))
+                .build();
+    }
+
+
+    @Bean
+    QuestionAnswerAdvisor questionAnswerAdvisor(VectorStore vectorStore) {
+        return QuestionAnswerAdvisor
+                .builder(vectorStore)
+                // the shelter is small, and small embedding models rank descriptions like
+                // "looks like a gremlin" poorly (prancer came 16th of 18), so hand the model
+                // every candidate and let it do the matching
+                .searchRequest(SearchRequest.builder().topK(20).build())
+                .promptTemplate(new PromptTemplate(
+                        """
+                                {query}
+                                
+                                Context information is below, surrounded by ---------------------
+                                
+                                if there's no information, then consider skills or information in the prompt to answer it.
+                                
+                                ---------------------
+                                {question_answer_context}
+                                ---------------------       
+                                """
+                ))
+                .build();
+    }
 }
 

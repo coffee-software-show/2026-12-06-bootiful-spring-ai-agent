@@ -17,7 +17,16 @@ class AdoptionsFlow {
 
     // ask for whatever's missing...
     String clarifyingQuestion(AdoptionApplication application) {
-        return "thanks! we just need a bit more: " + String.join(", ", application.missing());
+        var dog = application.dog() == null ? "" : "great, %s it is! ".formatted(application.dog().name());
+        return dog + "we just need a bit more: " + String.join(", ", application.missing());
+    }
+
+    // fold what the model extracted from the latest answer into what we already had
+    AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
+        return new AdoptionApplication(
+                details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
+                application.dog(),
+                details.hasCats() != null ? details.hasCats() : application.hasCats());
     }
 
     // ...then combine what we know with the applicant's answer
@@ -28,12 +37,17 @@ class AdoptionsFlow {
                 """.formatted(application, answer);
     }
 
+    // turn the model's suggestion into a real dog from the database, or null if there's no such dog
+    Dog dog(DogAdoptionSuggestion suggestion) {
+        if (suggestion == null || suggestion.id() == null)
+            return null;
+        return this.repository.findById(suggestion.id()).orElse(null);
+    }
+
     // the rules: plain old java. no model gets a vote here
     Screening screen(AdoptionApplication application) {
         var problems = new ArrayList<String>();
-        var dog = this.repository.findByNameIgnoreCase(application.dogName());
-        if (dog == null)
-            return new Screening(application, -1, problems);
+        var dog = application.dog();
         if (dog.name().equalsIgnoreCase("prancer") && (application.hasCats() != null && application.hasCats()))
             problems.add("you have cats! not gonna work. REJECTED!");
         return new Screening(application, dog.id(), problems);
@@ -43,8 +57,9 @@ class AdoptionsFlow {
     Screening approve(Screening screening) {
         if (screening.approved())
             return screening;
-        return new Screening(
-                screening.application(), screening.dogId(), List.of("the manager said no"));
+        var problems = new ArrayList<>(screening.problems());
+        problems.add("the manager said no");
+        return new Screening(screening.application(), screening.dogId(), List.copyOf(problems));
     }
 }
 

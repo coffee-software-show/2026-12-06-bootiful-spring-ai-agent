@@ -2,6 +2,7 @@ package com.example.assistant;
 
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.InteractionRequiredException;
+import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.stereotype.Controller;
@@ -35,6 +36,9 @@ class AdoptionController {
         catch (InteractionRequiredException e) {
             return Map.of("question", e.getPayload(), "id", id);
         }
+        catch (RunException e) {
+            return this.rejectedOrRethrow(e, id);
+        }
     }
 
     @GetMapping("/adoptions/{id}/answer")
@@ -48,5 +52,14 @@ class AdoptionController {
         catch (InteractionRequiredException e) {
             return Map.of("question", e.getPayload(), "id", id);
         }
+        catch (RunException e) {
+            return this.rejectedOrRethrow(e, id);
+        }
+    }
+
+    private Map<String, Object> rejectedOrRethrow(RunException e, String id) {
+        if (e.getCause() instanceof AdoptionRejectedException rejected)
+            return Map.of("rejected", rejected.screening(), "id", id);
+        throw e;
     }
 }
