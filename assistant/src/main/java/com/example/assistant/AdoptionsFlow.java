@@ -1,7 +1,7 @@
 package com.example.assistant;
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.repository.ListCrudRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -14,42 +14,22 @@ class AdoptionsFlow {
 
     private final DogRepository repository;
 
-    private final ChatClient intakeChatClient;
-
-    private final ChatClient decisionChatClient;
-
-    private final ChatClient schedulingChatClient;
-
-    AdoptionsFlow(DogRepository repository, ChatClient.Builder builder, ToolCallbackProvider scheduler) {
+    AdoptionsFlow(DogRepository repository) {
         this.repository = repository;
-        this.intakeChatClient = builder.clone()
-                .defaultSystem("""
-                        extract the adoption application from what the applicant says.
-                        if the applicant did not clearly state something, leave that field null. never guess.
-                        """)
-                .build();
-        this.decisionChatClient = builder.clone()
-                .defaultSystem("""
-                        a shelter manager is replying to whether an applicant may adopt a dog.
-                        decide if the reply approves the adoption, and capture any comment they made.
-                        """)
-                .build();
-        this.schedulingChatClient = builder.clone()
-                .defaultTools(scheduler)
-                .build();
-    }
-
-    // turn the applicant's words into a typed application
-    AdoptionApplication intake(String text) {
-        return this.intakeChatClient
-                .prompt(text)
-                .call()
-                .entity(AdoptionApplication.class);
     }
 
     // ask for whatever's missing...
     String clarifyingQuestion(AdoptionApplication application) {
-        return "thanks! we just need a bit more: " + String.join(", ", application.missing());
+        var dog = application.dog() == null ? "" : "great, %s it is! ".formatted(application.dog().name());
+        return dog + "we just need a bit more: " + String.join(", ", application.missing());
+    }
+
+    // fold what the model extracted from the latest answer into what we already had
+    AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
+        return new AdoptionApplication(
+                details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
+                application.dog(),
+                details.hasCats() != null ? details.hasCats() : application.hasCats());
     }
 
     // ...then combine what we know with the applicant's answer
@@ -60,53 +40,46 @@ class AdoptionsFlow {
                 """.formatted(application, answer);
     }
 
+    // turn the model's suggestion into a real dog from the database, or null if there's no such dog
+    Dog dog(DogAdoptionSuggestion suggestion) {
+        if (suggestion == null || suggestion.id() == null)
+            return null;
+        return this.repository.findById(suggestion.id()).orElse(null);
+    }
+
     // the rules: plain old java. no model gets a vote here
     Screening screen(AdoptionApplication application) {
         var problems = new ArrayList<String>();
-        var dog = this.repository.findByNameIgnoreCase(application.dogName());
-        if (dog == null)
-            return new Screening(application, -1, problems);
-        if (dog.name().equalsIgnoreCase("prancer") &&  (application.hasCats()!=null && application.hasCats()))
+        var dog = application.dog();
+        if (dog.name().equalsIgnoreCase("prancer") && (application.hasCats() != null && application.hasCats()))
             problems.add("you have cats! not gonna work. REJECTED!");
         return new Screening(application, dog.id(), problems);
     }
 
-    // a human signs off, in plain english
-    String approvalQuestion(Screening screening) {
-        return "should %s adopt %s?".formatted(screening.application().applicant(),
-                screening.application().dogName());
-    }
 
-    Screening approve(Screening screening, String reply) {
-        var decision = this.decisionChatClient
-                .prompt(reply)
-                .call()
-                .entity(ManagerDecision.class);
-        if (decision == null) IO.println("decision is null!");
-        if (decision.approved())
-            return screening;
-        return new Screening(screening.application(), screening.dogId(),
-                List.of("the manager said no: " + decision.comment()));
-    }
-
-    // book the pickup with the MCP scheduler from act 1
-    ScheduledAdoption schedule(Screening screening) {
-        var when = this.schedulingChatClient
-                .prompt("schedule a pickup of the dog with id %s for %s. reply with the pickup time."
-                        .formatted(screening.dogId(), screening.application().applicant()))
-                .call()
-                .entity(Instant.class);
-        return new ScheduledAdoption(screening.dogId(), when);
+    // why it didn't work out, and what to do next
+    String rejection(Screening screening) {
+        return String.join(" ", screening.problems()) + " want to look at another dog?";
     }
 }
 
-record AdoptionApplication(String applicant, String dogName, Boolean hasCats) {
+// what the intake model extracts about the applicant. the dog is identified separately
+record ApplicantDetails(String applicant, Boolean hasCats) {
+}
+
+record Screening(AdoptionApplication application, int dogId, List<String> problems) {
+    boolean approved() {
+        return this.problems.isEmpty();
+    }
+}
+
+record AdoptionApplication(String applicant, Dog dog, Boolean hasCats) {
 
     List<String> missing() {
         var missing = new ArrayList<String>();
         if (this.applicant == null || this.applicant.isBlank())
             missing.add("your name");
-        if (this.dogName == null || this.dogName.isBlank())
+        if (this.dog == null)
             missing.add("which dog you'd like to adopt");
         if (this.hasCats == null)
             missing.add("whether you have cats");
@@ -118,14 +91,20 @@ record AdoptionApplication(String applicant, String dogName, Boolean hasCats) {
     }
 }
 
-record Screening(AdoptionApplication application, int dogId, List<String> problems) {
-    boolean approved() {
-        return this.problems.isEmpty();
+record ScheduledAdoption(int dogId, Instant when) {
+}
+
+interface DogRepository extends ListCrudRepository<Dog, Integer> {
+}
+
+// the model's turn in the dog search: what it says back, and the dog's id once we've landed on exactly one
+record DogAdoptionSuggestion(Integer id, String reply) {
+
+    boolean found() {
+        return this.id != null;
     }
 }
 
-record ManagerDecision(boolean approved, String comment) {
-}
-
-record ScheduledAdoption(int dogId, Instant when) {
+// look mom no lombok!
+record Dog(@Id int id, String name, String description) {
 }
