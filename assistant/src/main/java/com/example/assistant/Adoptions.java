@@ -38,8 +38,13 @@ class AdoptionAgentConfiguration {
     private static final SerializableStorage.Key<Screening> SCREENING =
             SerializableStorage.Key.of("screening", Screening.class);
 
+    /**
+     * The adoption graph. Run features (checkpointing) are enabled on the agent
+     * that tops the run: adoptionAgent for the HTTP flow, the ConvertingAgent
+     * built in A2aServerConfiguration for the A2A flow.
+     */
     @Bean
-    GraphAgent<String, ScheduledAdoption> adoptionAgent(AdoptionsFlow flow) {
+    Graph<String, ScheduledAdoption> adoptionGraph(AdoptionsFlow flow) {
         var intake = AgentNodes
                 .builder("intake")
                 .inputType(String.class)
@@ -103,8 +108,18 @@ class AdoptionAgentConfiguration {
                         .edge(humanApproval, decision)//
                         .conditionalEdge(decision, scheduling, Screening::approved)//
                         .edge(scheduling, g.end));
-        return GraphAgent //
-                .builder(graph)//
+        return graph;
+    }
+
+    /**
+     * The agent driving the graph over HTTP, checkpointed: this is the top-level
+     * agent of the run, so it may enable the checkpoint feature.
+     */
+    @Bean
+    GraphAgent<String, ScheduledAdoption> adoptionAgent(Graph<String, ScheduledAdoption> adoptionGraph) {
+        return GraphAgent
+                .builder(adoptionGraph)//
+                .name("adoption-agent")//
                 .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
                 .build();
     }

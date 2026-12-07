@@ -20,6 +20,4 @@ public class AssistantApplication {
     public static void main(String[] args) {
         SpringApplication.run(AssistantApplication.class, args);
     }
-
-
 }
