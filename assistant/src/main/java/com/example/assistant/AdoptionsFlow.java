@@ -24,15 +24,6 @@ class AdoptionsFlow {
         return dog + "we just need a bit more: " + String.join(", ", application.missing());
     }
 
-    String clarify(AdoptionApplication application, String answer) {
-        return """
-                here's what we know so far: %s
-                the applicant now adds: %s
-                """.formatted(application, answer);
-    }
-
-    // fold what the model extracted from the latest answer into what we already had
-
     AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
         return new AdoptionApplication(
                 details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
@@ -48,12 +39,15 @@ class AdoptionsFlow {
         return this.repository.findById(suggestion.id()).orElse(null);
     }
 
-    // the rules: plain old java. no model gets a vote here
     Screening screen(AdoptionApplication application) {
+
         var problems = new ArrayList<String>();
+
         var dog = application.dog();
-        if (dog.name().equalsIgnoreCase("prancer") && (application.hasCats() != null && application.hasCats()))
-            problems.add("you have cats! not gonna work. REJECTED!");
+
+        if (!dog.toleratesCats() && application.hasCats())
+            problems.add("you have cats and " +application.dog().name() + " does not tolerate cats");
+
         return new Screening(application, dog.id(), problems);
     }
 
@@ -107,5 +101,5 @@ record DogAdoptionSuggestion(Integer id, String reply) {
 }
 
 // look mom no lombok!
-record Dog(@Id int id, String name, String description) {
+record Dog(@Id int id, boolean toleratesCats, String name, String description) {
 }
