@@ -1,5 +1,6 @@
 package com.example.assistant;
 
+import org.springframework.ai.agent.ExecutionContext;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
 import org.springframework.ai.agent.chatclient.ChatClientAgent;
@@ -9,10 +10,12 @@ import org.springframework.ai.agent.serialization.SerializableStorage;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.graph.Graph;
+import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.io.File;
+import java.util.HashMap;
 
 @Configuration
 class AdoptionAgentConfiguration {
@@ -71,6 +74,22 @@ class AdoptionAgentConfiguration {
                         schedule a pickup and reply with the pickup time.
                         """)
                 .build();
+    }
+
+    /**
+     * Nested agent runs put the in-process ExecutionContext into the tool context.
+     * The default converter copies tool context into the MCP request's _meta, and
+     * the ExecutionContext (with its parent chain) can't be serialized, so the tool
+     * call fails and the model invents a pickup time. Keep it out of _meta.
+     */
+    @Bean
+    ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
+        var delegate = ToolContextToMcpMetaConverter.defaultConverter();
+        return toolContext -> {
+            var meta = new HashMap<>(delegate.convert(toolContext));
+            meta.values().removeIf(value -> value instanceof ExecutionContext);
+            return meta;
+        };
     }
 
     /**
