@@ -42,7 +42,7 @@ question=$(echo "$response" | jq -r '.question // empty')
 grep -qi "prancer" <<< "$question" || fail "expected rag to find prancer, got: $response"
 
 # 3. the dog is chosen. now the application: who are you, and do you have cats?
-#    (Josh has no cats, so Prancer passes screening - no manager approval needed)
+#    (Josh has no cats, so Prancer passes validation)
 echo "==> answering the application questions"
 response=$(ask "/$id/answer" answer=="i'm josh, and no cats")
 echo "$response" | jq .

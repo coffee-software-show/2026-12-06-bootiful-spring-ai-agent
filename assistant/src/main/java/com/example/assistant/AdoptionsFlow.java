@@ -57,12 +57,9 @@ class AdoptionsFlow {
     }
 
 
-    Screening approve(Screening screening) {
-        if (screening.approved())
-            return screening;
-        var problems = new ArrayList<>(screening.problems());
-        problems.add("the manager said no");
-        return new Screening(screening.application(), screening.dogId(), List.copyOf(problems));
+    // why it didn't work out, and what to do next
+    String rejection(Screening screening) {
+        return String.join(" ", screening.problems()) + " want to look at another dog?";
     }
 }
 

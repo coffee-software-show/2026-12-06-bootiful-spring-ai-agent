@@ -36,7 +36,7 @@ class AdoptionAgentConfiguration {
 
     // identify (rag + skills, loops via refine until we land on a dog)
     //   -> intake (loops via clarify until we have name + cats)
-    //   -> automatic approval -> decision -> scheduling
+    //   -> validation (rejected? back to identify) -> scheduling
 
     // state the run needs after a pause. it's saved with the checkpoints, so it survives a restart
     private static final SerializableStorage.Key<Dog> DOG =
@@ -212,19 +212,16 @@ class AdoptionAgentConfiguration {
                     return merged;
                 })//
                 .build();
-        var automaticApproval = AgentNodes //
+        // the rules: plain java decides, no model gets a vote
+        var validation = AgentNodes //
                 .builder("validation")//
                 .inputType(AdoptionApplication.class)//
                 .outputType(Screening.class)//
                 .action((application, _) -> flow.screen(application))//
                 .build();
-        // ...then decide, from the screening and what the manager said
-        var decision = AgentNodes//
-                .builder("decision")//
-                .inputType(Screening.class)//
-                .outputType(Screening.class)//
-                .action((screening, _) -> flow.approve(screening))//
-                .build();
+        // rejected: tell them why, and let them pick another dog
+        var rejected = AgentNodes.interrupt("rejected",
+                Screening.class, String.class, flow::rejection);
         // Scheduling: ChatClientAgent with MCP scheduler tool
         var scheduling = AgentNodes
                 .builder("schedule")
@@ -251,10 +248,12 @@ class AdoptionAgentConfiguration {
                         .edge(clarify, clarified)//
                         .conditionalEdge(clarified, clarify, application -> !application.complete())//
                         // we have all the information, now we act on it
-                        .conditionalEdge(intake, automaticApproval, AdoptionApplication::complete)//
-                        .conditionalEdge(clarified, automaticApproval, AdoptionApplication::complete)//
-                        .edge(automaticApproval, decision)//
-                        .conditionalEdge(decision, scheduling, Screening::approved)//
+                        .conditionalEdge(intake, validation, AdoptionApplication::complete)//
+                        .conditionalEdge(clarified, validation, AdoptionApplication::complete)//
+                        .conditionalEdge(validation, scheduling, Screening::approved)//
+                        // cycle: validation -> (rejected?) -> rejected -> identify
+                        .conditionalEdge(validation, rejected, screening -> !screening.approved())//
+                        .edge(rejected, identify)//
                         .edge(scheduling, g.end));
     }
 
