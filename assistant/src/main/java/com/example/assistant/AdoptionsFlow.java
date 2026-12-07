@@ -1,10 +1,7 @@
 package com.example.assistant;
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.stereotype.Service;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,30 +11,8 @@ class AdoptionsFlow {
 
     private final DogRepository repository;
 
-    private final ChatClient intakeChatClient;
-
-    private final ChatClient schedulingChatClient;
-
-    AdoptionsFlow(DogRepository repository, ChatClient.Builder builder, ToolCallbackProvider scheduler) {
+    AdoptionsFlow(DogRepository repository) {
         this.repository = repository;
-        this.intakeChatClient = builder.clone()
-                .defaultSystem("""
-                        extract the adoption application from what the applicant says.
-                        if the applicant did not clearly state something, leave that field null. never guess.
-                        """)
-                .build();
-
-        this.schedulingChatClient = builder.clone()
-                .defaultTools(scheduler)
-                .build();
-    }
-
-    // turn the applicant's words into a typed application
-    AdoptionApplication intake(String text) {
-        return this.intakeChatClient
-                .prompt(text)
-                .call()
-                .entity(AdoptionApplication.class);
     }
 
     // ask for whatever's missing...
@@ -71,41 +46,5 @@ class AdoptionsFlow {
         return new Screening(
                 screening.application(), screening.dogId(), List.of("the manager said no"));
     }
-
-    // book the pickup with the MCP scheduler from act 1
-    ScheduledAdoption schedule(Screening screening) {
-        var when = this.schedulingChatClient
-                .prompt("schedule a pickup of the dog with id %s for %s. reply with the pickup time."
-                        .formatted(screening.dogId(), screening.application().applicant()))
-                .call()
-                .entity(Instant.class);
-        return new ScheduledAdoption(screening.dogId(), when);
-    }
 }
 
-record AdoptionApplication(String applicant, String dogName, Boolean hasCats) {
-
-    List<String> missing() {
-        var missing = new ArrayList<String>();
-        if (this.applicant == null || this.applicant.isBlank())
-            missing.add("your name");
-        if (this.dogName == null || this.dogName.isBlank())
-            missing.add("which dog you'd like to adopt");
-        if (this.hasCats == null)
-            missing.add("whether you have cats");
-        return missing;
-    }
-
-    boolean complete() {
-        return this.missing().isEmpty();
-    }
-}
-
-record Screening(AdoptionApplication application, int dogId, List<String> problems) {
-    boolean approved() {
-        return this.problems.isEmpty();
-    }
-}
-
-record ScheduledAdoption(int dogId, Instant when) {
-}

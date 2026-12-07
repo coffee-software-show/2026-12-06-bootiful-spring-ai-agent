@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # end-to-end happy path through the adoption agent:
-#   intake (incomplete) -> clarify -> intake -> rules -> approval -> schedule
+#   intake (incomplete) -> clarify -> intake -> rules -> schedule
 #
 # needs the assistant on :8080 and the scheduler on :8081
 #
@@ -21,23 +21,16 @@ response=$(http --check-status --ignore-stdin GET "$BASE/adoptions" \
 echo "$response" | jq .
 id=$(echo "$response" | jq -r .id)
 question=$(echo "$response" | jq -r '.question // empty')
-[[ -n "$question" ]] || fail "expected a clarifying question"
+[[ -n "$question" ]] || fail "expected a clarifying question, got: $response"
 
 # 2. the applicant fills in the gaps
 echo "==> answering the clarifying question"
 response=$(http --check-status --ignore-stdin GET "$BASE/adoptions/$id/answer" \
   answer=="no cats")
 echo "$response" | jq .
-question=$(echo "$response" | jq -r '.question // empty')
-[[ "$question" == should* ]] || fail "expected the manager approval question, got: $question"
 
-# 3. the manager signs off in plain english
-echo "==> manager approves"
-response=$(http --check-status --ignore-stdin --timeout 300 GET "$BASE/adoptions/$id/answer" \
-  answer=="yah. josh's approved. good lad.")
-echo "$response" | jq .
-
-# 4. we should have a scheduled pickup for prancer
+# 3. the agent screens, finds no issues, and schedules the pickup
+#    (Josh has no cats, so Prancer passes screening — no manager approval needed)
 dog_id=$(echo "$response" | jq -r '.application.dogId // empty')
 when=$(echo "$response" | jq -r '.application.when // empty')
 [[ "$dog_id" == "45" ]] || fail "expected dogId 45 (prancer), got: $dog_id"

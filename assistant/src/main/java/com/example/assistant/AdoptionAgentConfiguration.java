@@ -1,25 +1,18 @@
 package com.example.assistant;
 
-import org.springframework.ai.agent.Agent;
-import org.springframework.ai.agent.InteractionRequiredException;
-import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
+import org.springframework.ai.agent.chatclient.ChatClientAgent;
 import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.serialization.SerializableStorage;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.graph.Graph;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.stereotype.Controller;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.io.File;
-import java.util.Map;
-import java.util.UUID;
 
 @Configuration
 class AdoptionAgentConfiguration {
@@ -35,18 +28,76 @@ class AdoptionAgentConfiguration {
     private static final SerializableStorage.Key<AdoptionApplication> APPLICATION =
             SerializableStorage.Key.of("application", AdoptionApplication.class);
 
-    private static final SerializableStorage.Key<Screening> SCREENING =
-            SerializableStorage.Key.of("screening", Screening.class);
+    /**
+     * A dedicated ChatClient for the intake step with RAG support only.
+     * No session memory, no MCP tools — just vector-store context to help
+     * extract a structured adoption application from the applicant's words.
+     */
+    @Bean
+    ChatClient intakeChatClient(ChatClient.Builder builder, QuestionAnswerAdvisor qa) {
+        return builder.clone()
+                .defaultAdvisors(qa)
+                .defaultSystem("""
+                        extract the adoption application from what the applicant says.
+                        use the context information to help identify the correct dog and details.
+                        if the applicant did not clearly state something, leave that field null. never guess.
+                        """)
+                .build();
+    }
 
+    /**
+     * The intake ChatClientAgent backed by the RAG-enabled ChatClient.
+     * Takes the applicant's raw text and produces a typed AdoptionApplication.
+     */
+    @Bean
+    ChatClientAgent<String, AdoptionApplication> intakeAgent(ChatClient intakeChatClient) {
+        return ChatClientAgent
+                .<String>builder(intakeChatClient)
+                .outputType(AdoptionApplication.class)
+                .build();
+    }
+
+    /**
+     * A dedicated ChatClient for the scheduling step with the MCP scheduler tool only.
+     * No RAG, no session memory — just the tool needed to book the pickup.
+     */
+    @Bean
+    ChatClient schedulingChatClient(ChatClient.Builder builder,
+                                    org.springframework.ai.tool.ToolCallbackProvider scheduler) {
+        return builder.clone()
+                .defaultTools(scheduler)
+                .defaultSystem("""
+                        you book dog adoption pickups using the scheduling tool.
+                        schedule a pickup and reply with the pickup time.
+                        """)
+                .build();
+    }
+
+    /**
+     * The scheduling ChatClientAgent backed by the MCP-tool ChatClient.
+     * Takes a String prompt and produces a ScheduledAdoption.
+     */
+    @Bean
+    ChatClientAgent<String, ScheduledAdoption> schedulingAgent(ChatClient schedulingChatClient) {
+        return ChatClientAgent
+                .<String>builder(schedulingChatClient)
+                .outputType(ScheduledAdoption.class)
+                .build();
+    }
 
     @Bean
-    Graph<String, ScheduledAdoption> adoptionGraph(AdoptionsFlow flow) {
+    Graph<String, ScheduledAdoption> adoptionGraph(
+            AdoptionsFlow flow,
+            ChatClientAgent<String, AdoptionApplication> intakeAgent,
+            ChatClientAgent<String, ScheduledAdoption> schedulingAgent) {
+
+        // Intake: ChatClientAgent with RAG, wrapped to persist into storage for the clarify loop
         var intake = AgentNodes
                 .builder("intake")
                 .inputType(String.class)
                 .outputType(AdoptionApplication.class)
                 .action((questionFromUser, ctx) -> {
-                    var application = flow.intake(questionFromUser);
+                    var application = intakeAgent.nestedResult(questionFromUser, ctx, "intake").output();
                     ctx.getRoot().getStorage().set(APPLICATION, application);
                     return application;
                 })
@@ -74,11 +125,16 @@ class AdoptionAgentConfiguration {
                 .outputType(Screening.class)//
                 .action((screening, _) -> flow.approve(screening))//
                 .build();
-        var scheduling = AgentNodes//
-                .builder("schedule")//
-                .inputType(Screening.class)//
-                .outputType(ScheduledAdoption.class)//
-                .action(flow::schedule)//
+        // Scheduling: ChatClientAgent with MCP scheduler tool
+        var scheduling = AgentNodes
+                .builder("schedule")
+                .inputType(Screening.class)
+                .outputType(ScheduledAdoption.class)
+                .action((screening, ctx) -> {
+                    var prompt = "schedule a pickup of the dog with id %s for %s. reply with the pickup time."
+                            .formatted(screening.dogId(), screening.application().applicant());
+                    return schedulingAgent.nestedResult(prompt, ctx, "schedule").output();
+                })
                 .build();
         return Graph//
                 .builder()//
@@ -113,40 +169,3 @@ class AdoptionAgentConfiguration {
 
 }
 
-@Controller
-@ResponseBody
-class AdoptionController {
-
-    private final Agent<String, ScheduledAdoption> adoptionAgent;
-
-    AdoptionController(GraphAgent<String, ScheduledAdoption> adoptionAgent) {
-        this.adoptionAgent = adoptionAgent;
-    }
-
-    @GetMapping("/adoptions")
-    Map<String, Object> adopt(@RequestParam String application) {
-        var id = UUID.randomUUID().toString();
-        try {
-            var output = this.adoptionAgent
-                    .result(application, new RunIdentification(id, id))
-                    .output();
-            return Map.of("application", output, "id", id);
-        }//
-        catch (InteractionRequiredException e) {
-            return Map.of("question", e.getPayload(), "id", id);
-        }
-    }
-
-    @GetMapping("/adoptions/{id}/answer")
-    Map<String, Object> answer(@PathVariable String id, @RequestParam String answer) {
-        try {
-            var output = this.adoptionAgent
-                    .resumeResult(new RunIdentification(id, id), answer)
-                    .output();
-            return Map.of("application", output, "id", id);
-        } //
-        catch (InteractionRequiredException e) {
-            return Map.of("question", e.getPayload(), "id", id);
-        }
-    }
-}

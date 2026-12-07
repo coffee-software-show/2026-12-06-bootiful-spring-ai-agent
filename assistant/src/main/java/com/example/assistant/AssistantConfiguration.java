@@ -1,8 +1,6 @@
 package com.example.assistant;
 
 import org.springaicommunity.agent.tools.SkillsTool;
-import org.springframework.ai.agent.InteractionRequiredException;
-import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -19,17 +17,8 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.annotation.Id;
-import org.springframework.data.repository.ListCrudRepository;
-import org.springframework.stereotype.Controller;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 @Configuration
 class AssistantConfiguration {
@@ -115,40 +104,3 @@ class AssistantConfiguration {
 }
 
 
-
-@Controller
-@ResponseBody
-class AssistantController {
-
-    private final ChatClient ai;
-
-    AssistantController(ChatClient ai) {
-        this.ai = ai;
-    }
-
-
-    @GetMapping("/{user}/ask")
-    String ask(
-            @PathVariable String user,
-            @RequestParam String question) {
-        return this.ai
-                .prompt(question)
-                .advisors(a -> a
-                        .param(SessionRecallTools.SESSION_ID_CONTEXT_KEY, user))
-                .call()
-                .content();
-//                .entity(DogAdoptionSuggestion.class);
-    }
-}
-
-// look mom no lombok!
-record Dog(@Id int id, String name, String description) {
-}
-
-interface DogRepository extends ListCrudRepository<Dog, Integer> {
-
-    Dog findByNameIgnoreCase(String name);
-}
-
-record DogAdoptionSuggestion(int id) {
-}
