@@ -1,7 +1,10 @@
 package com.example.assistant;
 
+import org.springframework.data.annotation.Id;
+import org.springframework.data.repository.ListCrudRepository;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -63,3 +66,48 @@ class AdoptionsFlow {
     }
 }
 
+// what the intake model extracts about the applicant. the dog is identified separately
+record ApplicantDetails(String applicant, Boolean hasCats) {
+}
+
+record Screening(AdoptionApplication application, int dogId, List<String> problems) {
+    boolean approved() {
+        return this.problems.isEmpty();
+    }
+}
+
+record AdoptionApplication(String applicant, Dog dog, Boolean hasCats) {
+
+    List<String> missing() {
+        var missing = new ArrayList<String>();
+        if (this.applicant == null || this.applicant.isBlank())
+            missing.add("your name");
+        if (this.dog == null)
+            missing.add("which dog you'd like to adopt");
+        if (this.hasCats == null)
+            missing.add("whether you have cats");
+        return missing;
+    }
+
+    boolean complete() {
+        return this.missing().isEmpty();
+    }
+}
+
+record ScheduledAdoption(int dogId, Instant when) {
+}
+
+interface DogRepository extends ListCrudRepository<Dog, Integer> {
+}
+
+// the model's turn in the dog search: what it says back, and the dog's id once we've landed on exactly one
+record DogAdoptionSuggestion(Integer id, String reply) {
+
+    boolean found() {
+        return this.id != null;
+    }
+}
+
+// look mom no lombok!
+record Dog(@Id int id, String name, String description) {
+}

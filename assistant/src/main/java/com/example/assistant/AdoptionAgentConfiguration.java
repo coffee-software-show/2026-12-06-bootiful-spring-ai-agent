@@ -236,15 +236,6 @@ class AdoptionAgentConfiguration {
                     return schedulingAgent.nestedResult(prompt, ctx, "schedule").output();
                 })
                 .build();
-        // rejected: there's nothing to schedule, so end the run with the reasons
-        var rejected = AgentNodes
-                .builder("rejected")
-                .inputType(Screening.class)
-                .outputType(ScheduledAdoption.class)
-                .action((screening, _) -> {
-                    throw new AdoptionRejectedException(screening);
-                })
-                .build();
         return Graph//
                 .builder()//
                 .inputType(String.class)//
@@ -264,8 +255,6 @@ class AdoptionAgentConfiguration {
                         .conditionalEdge(clarified, automaticApproval, AdoptionApplication::complete)//
                         .edge(automaticApproval, decision)//
                         .conditionalEdge(decision, scheduling, Screening::approved)//
-                        .conditionalEdge(decision, rejected, screening -> !screening.approved())//
-                        .edge(rejected, g.end)//
                         .edge(scheduling, g.end));
     }
 
