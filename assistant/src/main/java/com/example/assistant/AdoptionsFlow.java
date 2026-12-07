@@ -24,21 +24,22 @@ class AdoptionsFlow {
         return dog + "we just need a bit more: " + String.join(", ", application.missing());
     }
 
-    // fold what the model extracted from the latest answer into what we already had
-    AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
-        return new AdoptionApplication(
-                details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
-                application.dog(),
-                details.hasCats() != null ? details.hasCats() : application.hasCats());
-    }
-
-    // ...then combine what we know with the applicant's answer
     String clarify(AdoptionApplication application, String answer) {
         return """
                 here's what we know so far: %s
                 the applicant now adds: %s
                 """.formatted(application, answer);
     }
+
+    // fold what the model extracted from the latest answer into what we already had
+
+    AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
+        return new AdoptionApplication(
+                details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
+                application.dog(),
+                details.hasCats() != null ? details.hasCats() : application.hasCats());
+    }
+    // ...then combine what we know with the applicant's answer
 
     // turn the model's suggestion into a real dog from the database, or null if there's no such dog
     Dog dog(DogAdoptionSuggestion suggestion) {

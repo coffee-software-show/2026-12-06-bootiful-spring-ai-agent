@@ -17,6 +17,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.ApplicationRunner;
@@ -109,14 +110,10 @@ class AdoptionAgentConfiguration {
      * No RAG, no session memory — just the tool needed to book the pickup.
      */
     @Bean
-    ChatClient schedulingChatClient(ChatClient.Builder builder,
-                                    org.springframework.ai.tool.ToolCallbackProvider scheduler) {
-        return builder.clone()
+    ChatClient schedulingChatClient(ChatClient.Builder builder, ToolCallbackProvider scheduler) {
+        return builder
+                .clone()
                 .defaultTools(scheduler)
-                .defaultSystem("""
-                        you book dog adoption pickups using the scheduling tool.
-                        schedule a pickup and reply with the pickup time.
-                        """)
                 .build();
     }
 
