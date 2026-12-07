@@ -27,7 +27,7 @@ import java.util.List;
  *     -> DefaultRequestHandler (task lifecycle, event queues)
  *       -> AgentExecutorAdapter (spring-ai-agent-a2a-server)
  *         -> ConvertingAgent (A2A parts <-> domain types)
- *           -> the GraphAgent from Adoptions
+ *           -> the adoption graph
  * </pre>
  * The A2A contextId maps to the agent's sessionId and the A2A taskId to its runId,
  * so a task that ended up input-required is resumed by sending another message
@@ -57,7 +57,7 @@ class A2aServerConfiguration {
         return ConvertingAgent
                 .builder(delegate)//
                 .name("adoption-agent")//
-                .description("adopts dogs from Pooch Palace: intake, screening, human approval and scheduling")//
+                .description("finds a dog at Pooch Palace and schedules its pickup")//
                 .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
                 .build();
     }
@@ -73,7 +73,7 @@ class A2aServerConfiguration {
         return AgentCard
                 .builder()//
                 .name("Pooch Palace Adoption Agent")//
-                .description("take an adoption application, screen it, get it approved, and schedule a pickup")//
+                .description("find a dog to adopt, and schedule a pickup")//
                 .provider(new AgentProvider("Pooch Palace", "https://pooch.palace"))//
                 .version("0.8.0")//
                 .capabilities(AgentCapabilities.builder().streaming(false).pushNotifications(false).build())//
@@ -83,7 +83,7 @@ class A2aServerConfiguration {
                         .builder()//
                         .id("adopt")//
                         .name("adopt a dog")//
-                        .description("submit an adoption application and get it scheduled")//
+                        .description("describe the dog you want, and get its pickup scheduled")//
                         .tags(List.of("dog", "adoption"))//
                         .build()))//
                 .url(url)//

@@ -85,7 +85,7 @@ The script.sh will now show detailed logs when executed.
 		return ConvertingAgent
 				.builder(delegate)//
 				.name("adoption-agent")//
-				.description("adopts dogs from Pooch Palace: intake, screening, human approval and scheduling")//
+				.description("finds a dog at Pooch Palace and schedules its pickup")//
 				.enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
 				.build();
 	}
@@ -101,7 +101,7 @@ The script.sh will now show detailed logs when executed.
 		return AgentCard
 				.builder()//
 				.name("Pooch Palace Adoption Agent")//
-				.description("take an adoption application, screen it, get it approved, and schedule a pickup")//
+				.description("find a dog to adopt, and schedule a pickup")//
 				.provider(new AgentProvider("Pooch Palace", "https://pooch.palace"))//
 				.version("0.8.0")//
 				.capabilities(AgentCapabilities.builder().streaming(false).pushNotifications(false).build())//
@@ -111,7 +111,7 @@ The script.sh will now show detailed logs when executed.
 						.builder()//
 						.id("adopt")//
 						.name("adopt a dog")//
-						.description("submit an adoption application and get it scheduled")//
+						.description("describe the dog you want, and get its pickup scheduled")//
 						.tags(List.of("dog", "adoption"))//
 						.build()))//
 				.url(url)//
