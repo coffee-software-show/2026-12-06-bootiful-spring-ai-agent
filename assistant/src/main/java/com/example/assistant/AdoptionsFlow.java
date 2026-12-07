@@ -18,19 +18,11 @@ class AdoptionsFlow {
         this.repository = repository;
     }
 
-    // ask for whatever's missing...
+    // ask for whatever's missing
     String clarifyingQuestion(AdoptionApplication application) {
-        var dog = application.dog() == null ? "" : "great, %s it is! ".formatted(application.dog().name());
-        return dog + "we just need a bit more: " + String.join(", ", application.missing());
+        return "great, %s it is! we just need a bit more: %s"
+                .formatted(application.dog().name(), String.join(", ", application.missing()));
     }
-
-    AdoptionApplication merge(AdoptionApplication application, ApplicantDetails details) {
-        return new AdoptionApplication(
-                details.applicant() != null && !details.applicant().isBlank() ? details.applicant() : application.applicant(),
-                application.dog(),
-                details.hasCats() != null ? details.hasCats() : application.hasCats());
-    }
-    // ...then combine what we know with the applicant's answer
 
     // turn the model's suggestion into a real dog from the database, or null if there's no such dog
     Dog dog(DogAdoptionSuggestion suggestion) {
@@ -39,22 +31,17 @@ class AdoptionsFlow {
         return this.repository.findById(suggestion.id()).orElse(null);
     }
 
+    // the rules: plain old java. no model gets a vote here
     Screening screen(AdoptionApplication application) {
-
-        var problems = new ArrayList<String>();
-
         var dog = application.dog();
-
         if (!dog.toleratesCats() && application.hasCats())
-            problems.add("you have cats and " +application.dog().name() + " does not tolerate cats");
-
-        return new Screening(application, dog.id(), problems);
+            return new Screening(application, "you have cats and %s does not tolerate cats.".formatted(dog.name()));
+        return new Screening(application, null);
     }
-
 
     // why it didn't work out, and what to do next
     String rejection(Screening screening) {
-        return String.join(" ", screening.problems()) + " want to look at another dog?";
+        return screening.rejection() + " want to look at another dog?";
     }
 }
 
@@ -62,9 +49,10 @@ class AdoptionsFlow {
 record ApplicantDetails(String applicant, Boolean hasCats) {
 }
 
-record Screening(AdoptionApplication application, int dogId, List<String> problems) {
+// rejection is null when the application is approved
+record Screening(AdoptionApplication application, String rejection) {
     boolean approved() {
-        return this.problems.isEmpty();
+        return this.rejection == null;
     }
 }
 
@@ -74,8 +62,6 @@ record AdoptionApplication(String applicant, Dog dog, Boolean hasCats) {
         var missing = new ArrayList<String>();
         if (this.applicant == null || this.applicant.isBlank())
             missing.add("your name");
-        if (this.dog == null)
-            missing.add("which dog you'd like to adopt");
         if (this.hasCats == null)
             missing.add("whether you have cats");
         return missing;

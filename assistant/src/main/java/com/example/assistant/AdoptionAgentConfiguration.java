@@ -36,7 +36,7 @@ class AdoptionAgentConfiguration {
 
 
     // identify (rag + skills, loops via refine until we land on a dog)
-    //   -> intake (loops via clarify until we have name + cats)
+    //   -> intake (loops via clarify + answered until we have name + cats)
     //   -> validation (rejected? back to identify) -> scheduling
 
     // state the run needs after a pause. it's saved with the checkpoints, so it survives a restart
@@ -46,9 +46,6 @@ class AdoptionAgentConfiguration {
     // the whole conversation so far: follow-ups like "the second one" or "no cats" only make sense in context
     private static final SerializableStorage.Key<String> CONVERSATION =
             SerializableStorage.Key.of("conversation", String.class);
-
-    private static final SerializableStorage.Key<AdoptionApplication> APPLICATION =
-            SerializableStorage.Key.of("application", AdoptionApplication.class);
 
     /**
      * Step one: find the dog. RAG over the dogs in the shelter (QuestionAnswerAdvisor)
@@ -64,7 +61,8 @@ class AdoptionAgentConfiguration {
                         you help people find a dog to adopt at the Pooch Palace shelter.
                         the dogs available for adoption are in the context information. never invent dogs.
                         for general questions about pets, breeds, or why to adopt a cat or a dog,
-                        always load the relevant skills first and answer from what they say.
+                        always call the Skill tool to load the relevant skills first, and answer from what
+                        they say, not from your general knowledge.
                         if exactly one dog in the context information matches what the person is looking for,
                         set id to that dog's id exactly as it appears in the context information, and in reply introduce the dog.
                         otherwise leave id null, and in reply describe the closest matching dogs (if any)
@@ -173,40 +171,35 @@ class AdoptionAgentConfiguration {
         // no single dog yet: show what we found, ask, and search again with their answer
         var refine = AgentNodes.interrupt("refine",
                 DogAdoptionSuggestion.class, String.class, DogAdoptionSuggestion::reply);
-        // Intake: we have the dog. start the application around it
+        // Intake: we have the dog. read the whole conversation for the rest of the application
         var intake = AgentNodes
                 .builder("intake")
-                .inputType(DogAdoptionSuggestion.class)
+                .inputType(Dog.class)
                 .outputType(AdoptionApplication.class)
-                .action((_, ctx) -> {
+                .action((dog, ctx) -> {
                     var storage = ctx.getRoot().getStorage();
-                    // people sometimes volunteer their name or cats while searching. keep it
+                    // people sometimes volunteer their name or cats while searching, so this sees everything
                     var details = intakeAgent.nestedResult(storage.get(CONVERSATION), ctx, "intake").output();
-                    var application = flow.merge(new AdoptionApplication(null, storage.get(DOG), null), details);
-                    storage.set(APPLICATION, application);
+                    var application = new AdoptionApplication(details.applicant(), dog, details.hasCats());
+                    // still missing something? note the question, so a bare "no" in the answer makes sense
+                    if (!application.complete())
+                        storage.set(CONVERSATION, storage.get(CONVERSATION)
+                                + "shelter: " + flow.clarifyingQuestion(application) + "\n");
                     return application;
                 })
                 .build();
         // pause, and ask the applicant for whatever's missing
         var clarify = AgentNodes.interrupt("clarify",
                 AdoptionApplication.class, String.class, flow::clarifyingQuestion);
-        // clarify can't touch storage, so the question it asked is rebuilt from the application when the answer arrives
-        // ...then fold their answer into what we already know
-        var clarified = AgentNodes
-                .builder("clarified")//
+        // add their answer to the conversation, and run intake again
+        var answered = AgentNodes
+                .builder("answered")//
                 .inputType(String.class)//
-                .outputType(AdoptionApplication.class)//
+                .outputType(Dog.class)//
                 .action((answer, ctx) -> {
                     var storage = ctx.getRoot().getStorage();
-                    var application = storage.get(APPLICATION);
-                    var conversation = storage.get(CONVERSATION)
-                            + "shelter: " + flow.clarifyingQuestion(application) + "\n"
-                            + "applicant: " + answer + "\n";
-                    storage.set(CONVERSATION, conversation);
-                    var details = intakeAgent.nestedResult(conversation, ctx, "clarified").output();
-                    var merged = flow.merge(application, details);
-                    storage.set(APPLICATION, merged);
-                    return merged;
+                    storage.set(CONVERSATION, storage.get(CONVERSATION) + "applicant: " + answer + "\n");
+                    return storage.get(DOG);
                 })//
                 .build();
         // the rules: plain java decides, no model gets a vote
@@ -239,14 +232,13 @@ class AdoptionAgentConfiguration {
                         .edge(g.start, identify)//
                         .conditionalEdge(identify, refine, suggestion -> !suggestion.found())//
                         .edge(refine, identify)//
-                        .conditionalEdge(identify, intake, DogAdoptionSuggestion::found)//
-                        // cycle: intake -> clarify -> clarified -> (still missing something?) -> clarify
+                        .edge(identify, intake, DogAdoptionSuggestion::found, flow::dog)//
+                        // cycle: intake -> (still missing something?) -> clarify -> answered -> intake
                         .conditionalEdge(intake, clarify, application -> !application.complete())//
-                        .edge(clarify, clarified)//
-                        .conditionalEdge(clarified, clarify, application -> !application.complete())//
+                        .edge(clarify, answered)//
+                        .edge(answered, intake)//
                         // we have all the information, now we act on it
                         .conditionalEdge(intake, validation, AdoptionApplication::complete)//
-                        .conditionalEdge(clarified, validation, AdoptionApplication::complete)//
                         .conditionalEdge(validation, scheduling, Screening::approved)//
                         // cycle: validation -> (rejected?) -> rejected -> identify
                         .conditionalEdge(validation, rejected, screening -> !screening.approved())//
