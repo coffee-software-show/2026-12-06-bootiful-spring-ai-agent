@@ -240,7 +240,6 @@ Back in `assistant`, add `spring-ai-starter-mcp-client` and point it at the sche
 
 ```properties
 spring.ai.mcp.client.streamable-http.connections.scheduler.url=http://localhost:8081
-spring.ai.mcp.client.initialized=false
 ```
 
 Spring AI exposes every tool from every MCP connection as a `ToolCallbackProvider`.
@@ -389,6 +388,8 @@ ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
     };
 }
 ```
+
+NB: I've filed an issue for this. theres a similar, somewhat related issue, too, having to do with this exact issue but in a different way.
 
 ### Step 12: drive it over HTTP
 
