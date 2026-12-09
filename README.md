@@ -3,10 +3,27 @@
 Pooch Palace is a dog shelter.
 In this demo we build an assistant that helps people find a dog to adopt and then books the pickup.
 
-We build it in three acts:
+The end goal is this multi-step flow:
 
-1. **Spring AI fundamentals.** A `ChatClient`, retrieval augmented generation (RAG) over the dogs in the shelter, the Skills tool, and an MCP tool for scheduling.
-2. **An agent.** We compose those pieces into a stateful, resumable agent with the new Spring AI Agent project (`spring-ai-agent`).
+```
+start -> identify --(not one dog yet?)--> refine --> identify (again)
+              |                                        |
+               ----------------------------------------+
+                          (exactly one dog found)
+                                              |
+                                              v
+                                          scheduler -> end
+```
+
+A person describes the dog they want.
+We **identify** the dog from the dogs actually in the shelter.
+If it's not clear yet, we **refine**: the flow pauses, asks the human a question, and identifies again.
+Once exactly one dog matches, we hand off to the **scheduler** and book the pickup. Done.
+
+We build toward that flow in three acts:
+
+1. **Two `ChatClient`s, in isolation.** Spring AI fundamentals: the first `ChatClient` learns the shelter's dogs with RAG and the breed knowledge with the Skills tool; the second gets a remote MCP tool for scheduling. We prove each one works on its own.
+2. **An agent.** We wire those two `ChatClient`s into the flow above: a stateful, resumable agent with the new Spring AI Agent project (`spring-ai-agent`).
 3. **A2A.** We expose the whole agent as an Agent2Agent (A2A) service any other agent can discover and call.
 
 There are two Spring Boot applications:
@@ -26,7 +43,6 @@ You need:
 * Docker
 * An OpenAI API key in the `OPENAI_API_KEY` environment variable
 * [`httpie`](https://httpie.io) and `jq` for `bin/script.sh`
-* The `a2a` CLI for act 3
 
 Start PostgreSQL with pgvector.
 It holds the dogs and the vector store.
@@ -61,7 +77,10 @@ Each pom imports `spring-ai-bom` 2.1.0 and `io.modelcontextprotocol.sdk:mcp-bom`
 
 ---
 
-## Act 1: Spring AI fundamentals
+## Act 1: two `ChatClient`s, in isolation
+
+Before any of the flow, we build the two pieces it runs on, one at a time:
+a `ChatClient` that finds the dog, and a `ChatClient` that books the pickup.
 
 ### Step 1: the domain
 
@@ -88,7 +107,7 @@ record ScheduledAdoption(int dogId, Instant when) {
 }
 ```
 
-### Step 2: the model and the `ChatClient`
+### Step 2: the model and the first `ChatClient`
 
 Add `spring-ai-starter-model-openai`.
 Spring Boot auto-configures a `ChatClient.Builder` for us.
@@ -97,9 +116,71 @@ The `ChatClient` is the fluent, portable API we use to talk to any model.
 Configuration lives in `assistant/src/main/resources/application.properties`.
 The API key comes from the `OPENAI_API_KEY` environment variable.
 
-### Step 3: RAG with pgvector
+Here's the first `ChatClient`, the one that will identify the dog.
+For now it's just a system prompt; we hang more off it in a moment.
 
-Models know nothing about the dogs in *our* shelter.
+```java
+@Bean
+ChatClient dogIdentificationChatClient(ChatClient.Builder builder) {
+    return builder.clone()
+            .defaultSystem("""
+                    you help people find a dog to adopt at the Pooch Palace shelter.
+                    the dogs available for adoption are in the context information. never invent dogs.
+                    for general questions about pets, breeds, or why to adopt a cat or a dog,
+                    always call the Skill tool to load the relevant skills first, and answer from what
+                    they say, not from your general knowledge.
+                    if exactly one dog in the context information matches what the person is looking for,
+                    set id to that dog's id exactly as it appears in the context information, and in reply introduce the dog.
+                    otherwise leave id null, and in reply describe the closest matching dogs (if any)
+                    and ask a question that helps narrow it down to one.
+                    """)
+            .build();
+}
+```
+
+Note `builder.clone()`: each `ChatClient` gets its own copy of the builder, so tools and advisors don't leak between them.
+
+### Step 3: teach it about the shelter: the Skills tool
+
+The system prompt says "always call the Skill tool", so let's give it one.
+Skills are folders with a `SKILL.md` that teach a model something on demand.
+The model sees just the skill names and descriptions, and loads the full text only when it needs it.
+
+Add two dependencies:
+
+* `org.springaicommunity:spring-ai-agent-utils:0.13.0` gives us `SkillsTool`.
+* `com.jamesward:pooch-palace:0.0.4` is a jar with skills in `META-INF/skills` (`pooch-palace/cats` and `pooch-palace/dogs`).
+
+Skills ship in a jar, so you can version and share them like any other dependency.
+
+```java
+@Bean
+ToolCallback skillsTool() {
+    return SkillsTool
+            .builder()
+            .addSkillsResource(new ClassPathResource("/META-INF/skills"))
+            .build();
+}
+```
+
+The skills contain some deliberately made-up "facts".
+If they show up in an answer, we know the model really loaded the skill instead of answering from its general knowledge.
+
+Hang the tool off the `ChatClient`:
+
+```java
+@Bean
+ChatClient dogIdentificationChatClient(ToolCallback skillsTool, ChatClient.Builder builder, QuestionAnswerAdvisor qa) {
+    return builder.clone()
+            .defaultTools(skillsTool)
+            // ...system prompt as above
+            .build();
+}
+```
+
+### Step 4: teach it about *our* dogs: RAG with pgvector
+
+The model knows nothing about the dogs in *our* shelter.
 Retrieval augmented generation fixes that: we put the dogs in a vector store, and before each request we look up the relevant ones and stuff them into the prompt.
 
 Add `spring-ai-starter-vector-store-pgvector` and `spring-ai-vector-store-advisor`, then let Spring AI create the schema:
@@ -110,6 +191,7 @@ spring.ai.vectorstore.pgvector.initialize-schema=true
 
 **Ingest.** Turn each dog into a `Document` and add it to the `VectorStore`.
 The `VectorStore` calls the embedding model for us.
+This runs once at startup via an `ApplicationRunner`:
 
 ```java
 @Bean
@@ -154,35 +236,7 @@ QuestionAnswerAdvisor questionAnswerAdvisor(VectorStore vectorStore) {
 The shelter is small, and small embedding models rank descriptions like "looks like a gremlin" poorly.
 So we hand the model every candidate (`topK(20)`) and let it do the matching.
 
-### Step 4: the Skills tool
-
-Skills are folders with a `SKILL.md` that teach a model something on demand.
-The model sees just the skill names and descriptions, and loads the full text only when it needs it.
-
-Add two dependencies:
-
-* `org.springaicommunity:spring-ai-agent-utils:0.13.0` gives us `SkillsTool`.
-* `com.jamesward:pooch-palace:0.0.4` is a jar with skills in `META-INF/skills` (`pooch-palace/cats` and `pooch-palace/dogs`).
-
-Skills ship in a jar, so you can version and share them like any other dependency.
-
-```java
-@Bean
-ToolCallback skillsTool() {
-    return SkillsTool
-            .builder()
-            .addSkillsResource(new ClassPathResource("/META-INF/skills"))
-            .build();
-}
-```
-
-The skills contain some deliberately made-up "facts".
-If they show up in an answer, we know the model really loaded the skill instead of answering from its general knowledge.
-
-### Step 5: put RAG and skills together
-
-Now build the `ChatClient` for the first job: identifying the dog.
-It gets the skills tool, the RAG advisor, and a system prompt.
+Add the advisor to the `ChatClient` and the first one is complete:
 
 ```java
 @Bean
@@ -191,23 +245,13 @@ ChatClient dogIdentificationChatClient(ToolCallback skillsTool, ChatClient.Build
             .defaultTools(skillsTool)
             .defaultAdvisors(qa)
             .defaultSystem("""
-                    you help people find a dog to adopt at the Pooch Palace shelter.
-                    the dogs available for adoption are in the context information. never invent dogs.
-                    for general questions about pets, breeds, or why to adopt a cat or a dog,
-                    always call the Skill tool to load the relevant skills first, and answer from what
-                    they say, not from your general knowledge.
-                    if exactly one dog in the context information matches what the person is looking for,
-                    set id to that dog's id exactly as it appears in the context information, and in reply introduce the dog.
-                    otherwise leave id null, and in reply describe the closest matching dogs (if any)
-                    and ask a question that helps narrow it down to one.
+                    // ...as before
                     """)
             .build();
 }
 ```
 
-Note `builder.clone()`: each `ChatClient` gets its own copy of the builder, so tools and advisors don't leak between them.
-
-### Step 6: the scheduler, an MCP server
+### Step 5: the scheduler, an MCP server
 
 Scheduling a pickup lives in a separate service, the `scheduler`.
 It's a Spring AI MCP server (`spring-ai-starter-mcp-server-webmvc`) with one tool.
@@ -237,7 +281,7 @@ Start it:
 cd scheduler && ./mvnw spring-boot:run
 ```
 
-### Step 7: the MCP client
+### Step 6: the second `ChatClient`
 
 Back in `assistant`, add `spring-ai-starter-mcp-client` and point it at the scheduler:
 
@@ -246,7 +290,8 @@ spring.ai.mcp.client.streamable-http.connections.scheduler.url=http://localhost:
 ```
 
 Spring AI exposes every tool from every MCP connection as a `ToolCallbackProvider`.
-A second `ChatClient` gets only that tool: no RAG, no skills.
+The second `ChatClient` gets only that tool: no RAG, no skills, no system prompt.
+It does exactly one job.
 
 ```java
 @Bean
@@ -257,6 +302,43 @@ ChatClient schedulingChatClient(ChatClient.Builder builder, ToolCallbackProvider
             .build();
 }
 ```
+
+### Step 7: try each one in isolation
+
+No graph, no agent, no wiring yet.
+An `ApplicationRunner` injects both `ChatClient`s, and we type queries straight against them.
+This is the whole demo in miniature: one client finds dogs, the other books pickups.
+
+```java
+@Bean
+ApplicationRunner tryTheChatClients(
+        ChatClient dogIdentificationChatClient,
+        ChatClient schedulingChatClient) {
+    return _ -> {
+        // the identify client: skills + RAG
+        IO.println(dogIdentificationChatClient
+                .prompt()
+                .user("do u have any neurotic dogs?")
+                .call()
+                .content());
+
+        // the scheduling client: the MCP tool, nothing else
+        IO.println(schedulingChatClient
+                .prompt()
+                .user("schedule a pickup of the dog with id 45. reply with the pickup time.")
+                .call()
+                .content());
+    };
+}
+```
+
+```shell
+cd assistant && ./mvnw spring-boot:run
+```
+
+The first query should name Prancer (id 45), found in the RAG context, not invented.
+The second should call the scheduler's tool and come back with a pickup time three days out.
+Comment out the runner when you're done.
 
 That's the fundamentals: a model, RAG, skills, and a remote tool over MCP.
 Each one is just a bean.
@@ -269,8 +351,8 @@ Each one is just a bean.
 
 ## Act 2: an agent with Spring AI Agent
 
-A single `ChatClient` call is stateless and one-shot.
-Real work has steps, branches, loops, and sometimes has to stop and ask the human something.
+Each `ChatClient` worked in isolation, and a single call is stateless and one-shot.
+The flow we set out to build has steps, branches, loops, and sometimes has to stop and ask the human something.
 That's what the new Spring AI Agent project gives us.
 
 Add:
@@ -315,7 +397,7 @@ ChatClientAgent<String, ScheduledAdoption> schedulingAgent(ChatClient scheduling
 
 ### Step 9: compose them in a graph
 
-The workflow:
+This is the flow from the top, as a graph:
 
 ```
 start -> identify --(found one dog)--> schedule -> end
@@ -324,9 +406,9 @@ start -> identify --(found one dog)--> schedule -> end
             +-------------------------+
 ```
 
-* `identify` is a sub-agent: RAG plus skills.
+* `identify` is a sub-agent: the RAG and skills client from Act 1.
 * `refine` is an **interrupt**: the run pauses, shows the human the model's reply, and waits for their answer.
-* `schedule` is a sub-agent: the MCP tool.
+* `schedule` is a sub-agent: the MCP client from Act 1.
 
 ```java
 @Bean
@@ -437,7 +519,7 @@ Map<String, Object> answer(@PathVariable String id, @RequestParam String answer)
 }
 ```
 
-### Step 13: try it
+### Step 13: try the whole flow
 
 ```shell
 cd assistant && ./mvnw spring-boot:run
@@ -461,6 +543,8 @@ The script walks the happy path:
 MCP connects agents to tools.
 A2A (Agent2Agent) connects agents to *other agents*.
 An A2A service publishes an **agent card** that says what it does, and speaks a standard JSON-RPC protocol with tasks, messages, and artifacts.
+
+You'll need the `a2a` CLI for this act.
 
 ### Step 14: dependencies
 
@@ -598,6 +682,6 @@ a2a chat -a http://localhost:8080/.well-known/agent-card.json
 
 ## Recap
 
-* **Spring AI** gives us the building blocks: `ChatClient`, RAG with the `QuestionAnswerAdvisor`, skills with `SkillsTool`, and remote tools over MCP.
-* **Spring AI Agent** composes them into a typed graph with loops, human-in-the-loop interrupts, and checkpoints.
+* **Spring AI** gives us the building blocks: `ChatClient`, RAG with the `QuestionAnswerAdvisor`, skills with `SkillsTool`, and remote tools over MCP. We built two `ChatClient`s and proved each works in isolation.
+* **Spring AI Agent** composes them into the flow we wanted from the start: a typed graph with loops, human-in-the-loop interrupts, and checkpoints.
 * **A2A** puts that same agent on the network, so any other agent can discover it and hand it work.

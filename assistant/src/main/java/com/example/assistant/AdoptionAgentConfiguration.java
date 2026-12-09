@@ -146,6 +146,32 @@ class AdoptionAgentConfiguration {
                 .build();
     }
 
+    /**
+     * Act 1, step 7: try each ChatClient in isolation.
+     * The first query should name Prancer (id 45), found in the RAG context.
+     * The second should call the scheduler's MCP tool and come back with a
+     * pickup time three days out.
+     */
+    //    @Bean
+    ApplicationRunner tryTheChatClients(ChatClient dogIdentificationChatClient,
+                                        ChatClient schedulingChatClient) {
+        return _ -> {
+            // the identify client: skills + RAG
+            IO.println(dogIdentificationChatClient
+                    .prompt()
+                    .user("do u have any neurotic dogs?")
+                    .call()
+                    .content());
+
+            // the scheduling client: the MCP tool, nothing else
+            IO.println(schedulingChatClient
+                    .prompt()
+                    .user("schedule a pickup of the dog with id 45. reply with the pickup time.")
+                    .call()
+                    .content());
+        };
+    }
+
     //    @Bean
     ApplicationRunner pgVectorInitialzation(VectorStore vectorStore,
                                             DogRepository repository) {
