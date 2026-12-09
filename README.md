@@ -29,13 +29,15 @@ You need:
 * The `a2a` CLI for act 3
 
 Start PostgreSQL with pgvector.
-It holds the dogs, the vector store, and the chat session memory.
+It holds the dogs and the vector store.
 
 ```shell
 docker run -d --name pgvector -p 5432:5432 \
   -e POSTGRES_DB=mydatabase -e POSTGRES_USER=myuser -e POSTGRES_PASSWORD=secret \
   pgvector/pgvector:pg16
 ```
+
+(There's no named volume here: the data goes away when the container does, which is fine for a demo.)
 
 Create and fill the `dog` table:
 
@@ -55,6 +57,7 @@ insert into dog (id, name, description) values
 ```
 
 Both apps come from [start.spring.io](https://start.spring.io) on Spring Boot 4.2 and Spring AI 2.1.
+Each pom imports `spring-ai-bom` 2.1.0 and `io.modelcontextprotocol.sdk:mcp-bom` 2.2.0 in `<dependencyManagement>`, so the Spring AI and MCP starter versions come from the BOM.
 
 ---
 
@@ -158,8 +161,8 @@ The model sees just the skill names and descriptions, and loads the full text on
 
 Add two dependencies:
 
-* `org.springaicommunity:spring-ai-agent-utils` gives us `SkillsTool`.
-* `com.jamesward:pooch-palace` is a jar with skills in `META-INF/skills` (`pooch-palace/cats` and `pooch-palace/dogs`).
+* `org.springaicommunity:spring-ai-agent-utils:0.13.0` gives us `SkillsTool`.
+* `com.jamesward:pooch-palace:0.0.4` is a jar with skills in `META-INF/skills` (`pooch-palace/cats` and `pooch-palace/dogs`).
 
 Skills ship in a jar, so you can version and share them like any other dependency.
 
@@ -214,7 +217,7 @@ See `scheduler/src/main/java/com/example/scheduler/SchedulerApplication.java`.
 @Service
 class Scheduler {
 
-    @McpTool(description = "schedule an appoitment to pick up or adopt a dog from a Pooch Palace location")
+    @McpTool(description = "schedule an appointment to pick up or adopt a dog from a Pooch Palace location")
     Instant schedule(@McpToolParam int dogId) {
         var i = Instant.now().plus(3, ChronoUnit.DAYS);
         IO.println("scheduling " + dogId + " for " + i);
@@ -257,6 +260,10 @@ ChatClient schedulingChatClient(ChatClient.Builder builder, ToolCallbackProvider
 
 That's the fundamentals: a model, RAG, skills, and a remote tool over MCP.
 Each one is just a bean.
+
+> **Side note: observability.**
+> Both apps also carry the Actuator and OpenTelemetry starters, so every model call is traced and metered.
+> Open Grafana at `localhost:3000` and you'll see all the token usage from the calls we've made so far, sampled from those traces.
 
 ---
 
@@ -330,7 +337,6 @@ Graph<String, ScheduledAdoption> adoptionGraph(
     // the model suggests a dog, the database decides if it's real. models say 0 when they mean "none"
     Predicate<DogAdoptionSuggestion> found = suggestion ->
             suggestion.id() != null && repository.existsById(suggestion.id());
-//    var x =AgentNodes.("x");
     var identify = AgentNodes.subAgent("identify", dogIdentificationAgent);
     var refine = AgentNodes.interrupt("refine",
             DogAdoptionSuggestion.class, String.class, DogAdoptionSuggestion::reply);
@@ -390,7 +396,7 @@ ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
 }
 ```
 
-NB: I've filed an issue for this. theres a similar, somewhat related issue, too, having to do with this exact issue but in a different way.
+NB: I've filed an issue for this. There's a similar issue too, covering this exact problem from a different angle.
 
 ### Step 12: drive it over HTTP
 

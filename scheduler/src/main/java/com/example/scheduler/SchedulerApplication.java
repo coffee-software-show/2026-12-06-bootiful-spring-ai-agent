@@ -20,7 +20,7 @@ public class SchedulerApplication {
 @Service
 class Scheduler {
 
-    @McpTool(description = "schedule an appoitment to pick up or adopt a dog from a Pooch Palace location")
+    @McpTool(description = "schedule an appointment to pick up or adopt a dog from a Pooch Palace location")
     Instant schedule(@McpToolParam int dogId) {
         var i = Instant
                 .now()
