@@ -11,6 +11,7 @@ import org.springframework.ai.agent.graph.GraphAgent;
 import org.springframework.ai.graph.Graph;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.MediaType;
 
 import java.io.File;
 import java.util.List;
@@ -77,8 +78,8 @@ class A2aServerConfiguration {
                 .provider(new AgentProvider("Pooch Palace", "https://pooch.palace"))//
                 .version("0.8.0")//
                 .capabilities(AgentCapabilities.builder().streaming(false).pushNotifications(false).build())//
-                .defaultInputModes(List.of("text/plain"))//
-                .defaultOutputModes(List.of("application/json"))//
+                .defaultInputModes(List.of(MediaType.TEXT_PLAIN_VALUE))//
+                .defaultOutputModes(List.of(MediaType.APPLICATION_JSON_VALUE))//
                 .skills(List.of(AgentSkill
                         .builder()//
                         .id("adopt")//

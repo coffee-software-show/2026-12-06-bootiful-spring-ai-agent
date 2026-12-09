@@ -330,6 +330,7 @@ Graph<String, ScheduledAdoption> adoptionGraph(
     // the model suggests a dog, the database decides if it's real. models say 0 when they mean "none"
     Predicate<DogAdoptionSuggestion> found = suggestion ->
             suggestion.id() != null && repository.existsById(suggestion.id());
+//    var x =AgentNodes.("x");
     var identify = AgentNodes.subAgent("identify", dogIdentificationAgent);
     var refine = AgentNodes.interrupt("refine",
             DogAdoptionSuggestion.class, String.class, DogAdoptionSuggestion::reply);
