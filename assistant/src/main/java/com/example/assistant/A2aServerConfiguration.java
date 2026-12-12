@@ -57,27 +57,30 @@ class A2aServerConfiguration {
         return new AgentExecutorAdapter(a2aAdoptionAgent);
     }
 
+
     @Bean
-    AgentCard a2aAgentCard() {
-        var url = "http://localhost:8080/";
+    AgentCard agentCard() {
+
         return AgentCard
-                .builder()//
-                .name("Pooch Palace Adoption Agent")//
-                .description("find a dog to adopt, and schedule a pickup")//
-                .provider(new AgentProvider("Pooch Palace", "https://pooch.palace"))//
-                .version("0.8.0")//
-                .capabilities(AgentCapabilities.builder().streaming(false).pushNotifications(false).build())//
-                .defaultInputModes(List.of(MediaType.TEXT_PLAIN_VALUE))//
-                .defaultOutputModes(List.of(MediaType.APPLICATION_JSON_VALUE))//
-                .skills(List.of(AgentSkill
-                        .builder()//
-                        .id("adopt")//
-                        .name("adopt a dog")//
-                        .description("describe the dog you want, and get its pickup scheduled")//
-                        .tags(List.of("dog", "adoption"))//
-                        .build()))//
-                .url(url)//
-                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", url)))//
+                .builder()
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://localhost:8080")))
+                .defaultInputModes(List.of(MediaType.TEXT_PLAIN_VALUE))
+                .name("Pooch Palace Adoptions Agent")
+                .description("an agent to adopt a dog from a Pooch Palache shelter")
+                .version("0.0.1")
+                .defaultOutputModes(List.of(MediaType.APPLICATION_JSON_VALUE))
+                .url("http://localhost:8080")
+                .skills(List.of(
+                        AgentSkill.builder()
+                                .id("adoptions")
+                                .name("adoptions-agent")
+                                .tags(List.of("adoption", "adopt"))
+                                .description("adopt a dog from a Pooch Palache shelter")
+                                .build()))
+                .capabilities(AgentCapabilities.builder()
+                        .streaming(false)
+                        .pushNotifications(false)
+                        .build())
                 .build();
     }
 
