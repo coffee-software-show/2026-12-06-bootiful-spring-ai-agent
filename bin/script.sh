@@ -33,6 +33,8 @@ question=$(echo "$response" | jq -r '.question // empty')
 [[ -n "$question" ]] || fail "expected the agent to keep searching, got: $response"
 grep -qiE "$SKILL_FACTS" <<< "$question" || fail "expected an answer sourced from the skills, got: $question"
 
+#sleep 10
+
 # 2. search the shelter: rag over the dogs in the db narrows it to exactly one dog, and we schedule the pickup
 echo "==> searching for a dog (rag)"
 response=$(ask "/$id/answer" answer=="do u have any neurotic dogs?")

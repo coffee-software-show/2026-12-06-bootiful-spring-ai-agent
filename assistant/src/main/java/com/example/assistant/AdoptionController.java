@@ -3,13 +3,17 @@ package com.example.assistant;
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.checkpoint.CheckpointFeature;
+import org.springframework.ai.agent.checkpoint.FileCheckpointStore;
 import org.springframework.ai.agent.graph.GraphAgent;
+import org.springframework.ai.graph.Graph;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
+import java.io.File;
 import java.util.Map;
 import java.util.UUID;
 
@@ -17,37 +21,40 @@ import java.util.UUID;
 @ResponseBody
 class AdoptionController {
 
+
     private final Agent<String, ScheduledAdoption> adoptionAgent;
 
-    AdoptionController(GraphAgent<String, ScheduledAdoption> adoptionAgent) {
-        this.adoptionAgent = adoptionAgent;
+    AdoptionController(Graph<String, ScheduledAdoption> adoptionAgent) {
+        this.adoptionAgent = GraphAgent
+                .builder(adoptionAgent)
+                .name("agent")
+                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
+                .build();
     }
+
 
     @GetMapping("/adoptions")
     Map<String, Object> adopt(@RequestParam String application) {
         var id = UUID.randomUUID().toString();
         try {
-            var output = this.adoptionAgent
-                    .result(application, new RunIdentification(id, id))
-                    .output();
-            return Map.of("application", output, "id", id);
-        }//
-        catch (InteractionRequiredException e) {
-            return Map.of("question", e.getPayload(), "id", id);
+            var runId = new RunIdentification(id, id);
+            var result = this.adoptionAgent.result(application, runId).output();
+            return Map.of("application", result, "id", id);
+        } catch (InteractionRequiredException e) {
+            return Map.of("id", id, "question", e.getPayload());
         }
     }
 
     @GetMapping("/adoptions/{id}/answer")
-    Map<String, Object> answer(@PathVariable String id, @RequestParam String answer) {
+    Map<String, Object> answer(@RequestParam String answer, @PathVariable String id) {
         try {
-            var output = this.adoptionAgent
-                    .resumeResult(new RunIdentification(id, id), answer)
-                    .output();
-            return Map.of("application", output, "id", id);
-        } //
+            var runId = new RunIdentification(id, id);
+            var result = this.adoptionAgent
+                    .resumeResult(runId, answer).output();
+            return Map.of("application", result, "id", id);
+        }//
         catch (InteractionRequiredException e) {
-            return Map.of("question", e.getPayload(), "id", id);
+            return Map.of("id", id, "question", e.getPayload());
         }
     }
-
 }

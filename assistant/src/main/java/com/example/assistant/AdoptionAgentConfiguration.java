@@ -56,36 +56,33 @@ record ScheduledAdoption(int dogId, Instant when) {
 class AgentConfiguration {
 
 
-    @Bean
-    GraphAgent<String, ScheduledAdoption> graphAgent(Graph<String, ScheduledAdoption> graph) {
-        return GraphAgent
-                .builder(graph)
-                .name("agent")
-                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
-                .build();
-    }
+
 
     @Bean
     Graph<String, ScheduledAdoption> graph(
             DogRepository repository,
-            @Identify ChatClientAgent<String, DogAdoptionSuggestion> identify,
-            @Schedule ChatClientAgent<String, ScheduledAdoption> schedule) {
-        var identifyAgent = AgentNodes.subAgent("identify", identify);
-        var refine = AgentNodes.interrupt("refine", DogAdoptionSuggestion.class,
-                String.class, DogAdoptionSuggestion::reply);
-        var scheduleAgent = AgentNodes.subAgent("schedule", schedule);
-        var found = (Predicate<DogAdoptionSuggestion>) das ->
-                das.id() != null && repository.existsById(das.id());
+            @Identify ChatClientAgent<String, DogAdoptionSuggestion> identifyCc,
+            @Schedule ChatClientAgent<String, ScheduledAdoption> scheduleCc
+    ) {
+
+        var identify = AgentNodes.subAgent("identify", identifyCc);
+        var refine = AgentNodes.interrupt("refine",
+                DogAdoptionSuggestion.class, String.class, DogAdoptionSuggestion::reply);
+        var schedule = AgentNodes.subAgent("schedule", scheduleCc);
+        var found = (Predicate<DogAdoptionSuggestion>) suggestion ->
+                suggestion.id() instanceof Integer id && repository.existsById(id);
+
         return Graph
                 .builder()
                 .inputType(String.class)
                 .outputType(ScheduledAdoption.class)
                 .build(g -> g
-                        .edge(g.start, identifyAgent)
-                        .conditionalEdge(identifyAgent, refine, found.negate())
-                        .edge(refine, identifyAgent)
-                        .edge(identifyAgent, scheduleAgent, found, das -> "schedule a pickup of the dog with id %s. reply with the pickup time.".formatted(das.id()))
-                        .edge(scheduleAgent, g.end)
+                        .edge(g.start, identify)
+                        .edge(refine, identify)
+                        .conditionalEdge(identify, refine, found.negate())
+                        .edge(identify, schedule, found, das ->
+                                "schedule an appointment to pick up dog #" + das.id())
+                        .edge(schedule, g.end)
                 );
     }
 
@@ -173,9 +170,6 @@ class IdentifyConfiguration {
     QuestionAnswerAdvisor questionAnswerAdvisor(VectorStore vectorStore) {
         return QuestionAnswerAdvisor
                 .builder(vectorStore)
-                // the shelter is small, and small embedding models rank descriptions like
-                // "looks like a gremlin" poorly (prancer came 16th of 18), so hand the model
-                // every candidate and let it do the matching
                 .searchRequest(SearchRequest.builder().topK(20).build())
                 .promptTemplate(new PromptTemplate(
                         """

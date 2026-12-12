@@ -38,33 +38,22 @@ import java.util.List;
 @Configuration
 class A2aServerConfiguration {
 
-
-    /**
-     * Wrap the adoption graph in an A2A-speaking agent: parts in, artifacts out.
-     * Defaults convert a single text part to the graph's String input, and the
-     * ScheduledAdoption output to a JSON data-part artifact.
-     * <p>
-     * The ConvertingAgent is the top-level agent of an A2A run, so the checkpoint
-     * feature (a run hook) is enabled here, not on the delegate. The delegate is
-     * a plain agent over the same graph, so the HTTP flow in Adoptions and this
-     * A2A flow can both checkpoint without fighting over the same feature.
-     */
     @Bean
-    Agent<List<Part<?>>, List<Artifact>> a2aAdoptionAgent(Graph<String, ScheduledAdoption> adoptionGraph) {
-        GraphAgent<String, ScheduledAdoption> delegate = GraphAgent
-                .builder(adoptionGraph)//
-                .name("adoption-agent")//
+    Agent<List<Part<?>>, List<Artifact>> a2aAdoptionAgent(
+            Graph<String, ScheduledAdoption> delegate
+    ) {
+        var graphAgent = GraphAgent
+                .builder(delegate)
                 .build();
         return ConvertingAgent
-                .builder(delegate)//
-                .name("adoption-agent")//
-                .description("finds a dog at Pooch Palace and schedules its pickup")//
-                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))//
+                .builder(graphAgent)//
+                .enable(new CheckpointFeature(new FileCheckpointStore(new File("checkpoints"))))
                 .build();
     }
 
+
     @Bean
-    AgentExecutor a2aAgentExecutor(Agent<List<Part<?>>, List<Artifact>> a2aAdoptionAgent) {
+    AgentExecutor agentExecutor(Agent<List<Part<?>>, List<Artifact>> a2aAdoptionAgent) {
         return new AgentExecutorAdapter(a2aAdoptionAgent);
     }
 
